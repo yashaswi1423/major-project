@@ -1,0 +1,9 @@
+﻿node_modules/
+__pycache__/
+*.db
+backend/data/uploads/
+backend/data/civicai.db
+frontend/dist/
+.env
+*.pyc
+README.md

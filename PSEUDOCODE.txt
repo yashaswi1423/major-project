@@ -1,0 +1,357 @@
+================================================================================
+        CivicAI — AI-Powered Government Services Platform
+                        PSEUDOCODE
+================================================================================
+Tech Stack: React.js (Frontend) | Python Flask (Backend) | SQLite (Database)
+           NLTK NLP Engine | Tailwind CSS | REST API Architecture
+================================================================================
+
+1. DATABASE INITIALIZATION
+================================================================================
+PROCEDURE InitDatabase():
+    CREATE TABLE users        (id, name, email, password[hashed], phone,
+                               state, category, dob, created_at)
+    CREATE TABLE chat_history (id, user_id, role, message, timestamp)
+    CREATE TABLE documents    (id, user_id, name, filename, size,
+                               status, timestamp)
+    CREATE TABLE eligibility_checks (id, user_id, input, result, timestamp)
+END PROCEDURE
+
+================================================================================
+2. AUTHENTICATION MODULE
+================================================================================
+FUNCTION Register(name, email, password, phone, state, category, dob):
+    IF name OR email OR password is empty → RETURN error
+    IF email already exists in DB       → RETURN error "Account exists"
+    user_id  = generate UUID
+    hashed_pw = PBKDF2_SHA256_hash(password)
+    INSERT user into users table
+    RETURN { success, user_id, name, email }
+END FUNCTION
+
+FUNCTION Login(email, password):
+    IF email OR password empty → RETURN error
+    user = SELECT * FROM users WHERE email = input_email
+    IF user not found          → RETURN error "No account found"
+    IF hash_mismatch(password) → RETURN error "Incorrect password"
+    RETURN { success, user_id, name, email, phone, state, category, dob }
+END FUNCTION
+
+FUNCTION UpdateProfile(user_id, name, phone, state, category, dob):
+    IF user not found → RETURN error
+    UPDATE users SET name, phone, state, category, dob WHERE id = user_id
+    RETURN updated profile
+END FUNCTION
+
+================================================================================
+3. NLP ENGINE
+================================================================================
+PROCEDURE InitNLP():
+    TRY import NLTK → load PorterStemmer + stopwords
+    CATCH → use simple whitespace split as fallback
+
+    INTENT_MAP = {
+        greeting    : [hello, hi, hey, namaste],
+        eligibility : [eligible, qualify, check, am i],
+        documents   : [document, certificate, proof, need],
+        scheme_info : [scheme, yojana, benefit, welfare],
+        application : [apply, process, register, how to],
+        status      : [status, track, progress],
+        contact     : [helpline, number, call]
+    }
+
+    KNOWLEDGE_BASE = list of { keywords[], response } for:
+        PAN Card, Aadhaar, Driving Licence, Voter ID,
+        Income Certificate, Caste Certificate, Birth Certificate,
+        PM Awas Yojana, PM Mudra, Ayushman Bharat, NSP Scholarship,
+        PM Kisan, Passport, Ration Card, Pension, PM Ujjwala
+END PROCEDURE
+
+FUNCTION Preprocess(text):
+    lowercase(text) → remove special chars
+    IF NLTK available:
+        tokens = word_tokenize(text)
+        tokens = [stem(t) for t in tokens if t not in stopwords]
+    ELSE:
+        tokens = text.split()
+    RETURN tokens
+
+FUNCTION DetectIntent(text):
+    tokens = Preprocess(text)
+    scores = { intent: 0 for each intent }
+    FOR each token:
+        FOR each intent and keywords:
+            IF token matches keyword → increment score
+    RETURN intent with highest score (or 'default')
+
+FUNCTION GetResponse(message):
+    // Step 1: Check knowledge base (specific scheme/document queries)
+    FOR each entry in KNOWLEDGE_BASE:
+        count = keywords found in message
+        IF count > best_count → best_match = entry.response
+    IF best_match found → RETURN best_match
+
+    // Step 2: Intent-based fallback
+    intent = DetectIntent(message)
+    RETURN INTENT_RESPONSES[intent]
+
+================================================================================
+4. CHAT API  [POST /api/chat]
+================================================================================
+FUNCTION ChatAPI(message, user_id):
+    IF message empty → RETURN error
+    response = GetResponse(message)          // call NLP engine
+    INSERT (user_id, 'user', message) into chat_history
+    INSERT (user_id, 'ai',   response) into chat_history
+    RETURN { response }
+
+================================================================================
+5. ELIGIBILITY CHECKER  [POST /api/eligibility]
+================================================================================
+FUNCTION CheckEligibility(age, income, category, gender, user_id):
+    Normalize: category = title_case(category)  // "general" → "General"
+               gender   = title_case(gender)
+    IF age <= 0 → RETURN error
+
+    schemes = load_schemes_from_json()
+    matched = []
+
+    FOR each scheme in schemes:
+        IF age NOT IN [scheme.min_age, scheme.max_age]  → SKIP
+        IF income > scheme.max_income                   → SKIP
+        IF category NOT IN scheme.categories            → SKIP
+        IF scheme has gender AND gender != scheme.gender → SKIP
+
+        income_ratio = 1 - (income / scheme.max_income)
+        match_score  = min(70 + income_ratio * 25, 98)
+        ADD scheme + match_score to matched
+    END FOR
+
+    Sort matched by match_score descending
+    Save result to eligibility_checks table
+    RETURN { count, schemes: matched }
+
+================================================================================
+6. DOCUMENT VAULT
+================================================================================
+FUNCTION UploadDocument(file, user_id):  [POST /api/documents/upload]
+    IF no file → RETURN error
+    IF extension NOT IN {pdf, jpg, jpeg, png} → RETURN error
+    doc_id   = UUID()
+    filename = secure_filename(doc_id + "_" + original_name)
+    SAVE file to data/uploads/
+    INSERT (doc_id, user_id, name, filename, size, 'pending') into documents
+    RETURN { id, name, size_KB, status: 'pending' }
+
+FUNCTION GetDocuments(user_id):  [GET /api/documents]
+    RETURN SELECT * FROM documents WHERE user_id ORDER BY timestamp DESC
+
+FUNCTION DeleteDocument(doc_id):  [DELETE /api/documents/<id>]
+    DELETE physical file from uploads folder
+    DELETE record from documents table
+    RETURN { success }
+
+================================================================================
+7. DASHBOARD STATS  [GET /api/dashboard/stats]
+================================================================================
+FUNCTION GetStats(user_id):
+    queries_solved     = COUNT chat_history WHERE user_id AND role='user'
+    docs_stored        = COUNT documents WHERE user_id
+    docs_verified      = COUNT documents WHERE user_id AND status='verified'
+    eligibility_checks = COUNT eligibility_checks WHERE user_id
+    schemes_matched    = count from last eligibility check result
+
+    weekly = []
+    FOR i = 6 DOWN TO 0:
+        day   = today - i days
+        count = COUNT chat messages on that day
+        APPEND count to weekly
+    RETURN { queries_solved, docs_stored, docs_verified,
+             schemes_matched, eligibility_checks, weekly }
+
+================================================================================
+8. FRONTEND — APPLICATION FLOW  (App.jsx)
+================================================================================
+ON app load:
+    READ 'civicai_user' from localStorage
+    IF found → set user, show main app
+    ELSE     → show Landing page
+
+RENDER logic:
+    IF no session AND not entered → SHOW Landing
+    IF entered but not logged in  → SHOW Auth (Login/Register)
+    IF logged in                  → SHOW Sidebar + Active View
+
+    Views: Dashboard | Chat | Documents | Eligibility | Profile
+
+HandleLogin(userData):
+    Save userData to state + localStorage → navigate to Dashboard
+
+HandleLogout():
+    Clear user state + localStorage → return to Landing
+
+================================================================================
+9. AUTH PAGE  (pages/Auth.jsx)
+================================================================================
+COMPONENT Auth:
+    Tabs: [Sign In] [Register]
+
+    LOGIN FORM:
+        Email input, Password input (show/hide toggle)
+        ON submit:
+            POST /api/auth/login { email, password }
+            IF success → call onLogin(data)
+            ELSE       → show error message
+
+    REGISTER FORM:
+        Name, Email, Password, Confirm Password
+        Phone (optional), State dropdown (36 Indian states/UTs)
+        Category dropdown (General/OBC/SC/ST), Date of Birth
+        ON submit:
+            Validate: required fields, passwords match, min 6 chars
+            POST /api/auth/register { all fields }
+            IF success → auto-login → call onLogin(data)
+            ELSE       → show error message
+
+================================================================================
+10. PROFILE PAGE  (pages/Profile.jsx)
+================================================================================
+COMPONENT Profile(user, onUserUpdate):
+    Display: Avatar (initials + gradient color), Name, Email, Category badge
+    Info rows: Email | Phone | State | Category | Date of Birth
+    Account info: Member since | Account ID
+
+    Edit button → toggle edit mode:
+        Editable fields: Name, Phone, State, Category, DOB
+        Save → PUT /api/auth/profile { user_id, name, phone, state, category, dob }
+               IF success → update state + localStorage
+        Cancel → revert to view mode
+
+================================================================================
+11. SIDEBAR  (components/Sidebar.jsx)
+================================================================================
+COMPONENT Sidebar(active, setActive, user, onLogout):
+    Logo: CivicAI branding
+    Nav items: Dashboard | Chat | Documents | Eligibility | Profile
+        Active item highlighted with blue gradient
+        Chat item shows green online dot
+    Bottom:
+        Settings button
+        Sign Out button → calls onLogout()
+        User card: Avatar (initials), real name + email from user prop
+
+================================================================================
+12. CHAT WINDOW  (components/ChatWindow.jsx)
+================================================================================
+COMPONENT ChatWindow:
+    state: messages = [initial greeting], input = '', typing = false
+
+    SendMessage(text):
+        Add user message to list
+        Set typing = true
+        POST /api/chat { message }
+        ON success → add AI response, set typing = false
+        ON error   → add fallback message
+
+    RENDER:
+        Header: Bot avatar, online status, NLP badge
+        Messages: user bubbles (right, blue) | AI bubbles (left, glass)
+        Typing indicator: animated 3 dots
+        Quick suggestions: 4 clickable chips
+        Input bar: text field + send button (Enter key supported)
+
+================================================================================
+13. ELIGIBILITY CHECKER  (components/EligibilityChecker.jsx)
+================================================================================
+COMPONENT EligibilityChecker:
+    Form fields: Age | Annual Income | Category | State | Gender | Education
+    Normalize category: "general"→"General", "obc"→"OBC", "sc"→"SC", "st"→"ST"
+
+    ON Check Eligibility click:
+        Validate required fields (age, income, category)
+        POST /api/eligibility { normalized form data }
+        IF success → display result cards
+        IF error   → show error message
+
+    Results display:
+        IF count > 0 → "You qualify for N schemes" (blue card)
+        IF count = 0 → "No schemes matched" with suggestion (amber card)
+        Scheme cards: name | benefit | match% | category icon
+
+================================================================================
+14. DOCUMENT VAULT  (components/DocumentVault.jsx)
+================================================================================
+COMPONENT DocumentVault:
+    ON mount: GET /api/documents → populate docs list
+
+    Upload zone (drag-and-drop):
+        ON drag over → highlight border
+        ON drop / click → trigger file input
+        Accepted: .pdf .jpg .jpeg .png
+        POST /api/documents/upload (FormData)
+        ON success → refresh document list
+
+    Stats: Total | Verified | Pending
+
+    Document grid:
+        Each card: file icon | name | size | date | status badge
+        On hover: View + Delete buttons
+        Delete → DELETE /api/documents/{id} → refresh list
+
+================================================================================
+15. DASHBOARD  (components/Dashboard.jsx)
+================================================================================
+COMPONENT Dashboard:
+    ON mount: GET /api/dashboard/stats
+
+    RENDER:
+        4 stat cards: Queries Solved | Docs Stored | Schemes Matched | Checks Done
+        Weekly bar chart: 7 bars (Mon–Sun), today highlighted
+        IF no activity → getting started guide
+        IF activity    → recent activity summary list
+
+================================================================================
+16. SCHEMES DATA STRUCTURE  (data/schemes.json)
+================================================================================
+Each scheme entry:
+    { name, category, benefit, max_income, min_age, max_age,
+      categories[], gender(optional), description }
+
+24 schemes covering:
+    Housing(2) | Education(4) | Employment(6) | Health(3)
+    Agriculture(2) | Pension(2) | Insurance(2) | Welfare(3)
+
+================================================================================
+17. API ENDPOINTS REFERENCE
+================================================================================
+POST   /api/auth/register          Register new user
+POST   /api/auth/login             Login user
+GET    /api/auth/profile           Get user profile
+PUT    /api/auth/profile           Update user profile
+POST   /api/chat                   Send message → get AI response
+GET    /api/chat/history           Get chat history
+POST   /api/eligibility            Check scheme eligibility
+GET    /api/schemes                Get all/filtered schemes
+GET    /api/documents              Get user documents
+POST   /api/documents/upload       Upload document
+DELETE /api/documents/<id>         Delete document
+GET    /api/dashboard/stats        Get dashboard statistics
+GET    /api/health                 Health check
+
+================================================================================
+18. COMPLETE SYSTEM FLOW
+================================================================================
+1. User visits app → check localStorage for session
+2. No session → Landing page → click "Launch App"
+3. Auth page → Register (new) or Login (existing)
+4. On login → save to localStorage → show Dashboard
+5. Chat → user types → NLP engine processes → response displayed + saved to DB
+6. Eligibility → fill form → backend filters 24 schemes → show match results
+7. Documents → upload file → saved to server + DB → listed in vault
+8. Profile → view/edit personal info → saved to users table
+9. Dashboard → fetches real stats from DB → shows charts and counts
+10. Sign Out → clear localStorage → return to Landing
+
+================================================================================
+        END OF PSEUDOCODE  |  CivicAI — Built for Citizens of India
+================================================================================
