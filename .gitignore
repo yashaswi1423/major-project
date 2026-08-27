@@ -7,3 +7,6 @@ frontend/dist/
 .env
 *.pyc
 README.md
+frontend/package-lock.json
+frontend/public/
+frontend/src/assets/
