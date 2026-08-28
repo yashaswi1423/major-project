@@ -1,8 +1,11 @@
 import { useState } from "react"
 import {
   Mail, Lock, User, Phone, MapPin, Eye, EyeOff,
-  Zap, ArrowRight, UserPlus
+  Zap, ArrowRight, UserPlus, KeyRound, ShieldCheck,
+  RefreshCw, CheckCircle2
 } from "lucide-react"
+import { useLang } from "../i18n/LanguageContext"
+import LanguageDropdown from "../components/LanguageDropdown"
 
 const INDIAN_STATES = [
   "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
@@ -34,32 +37,245 @@ function InputField({ icon: Icon, type = "text", placeholder, value, onChange, r
   )
 }
 
+// ── Forgot Password Flow (2-step: request OTP → reset) ───────────────────────
+function ForgotPassword({ onBack }) {
+  const [step, setStep]           = useState(1)   // 1 = enter email, 2 = enter OTP + new pw
+  const [email, setEmail]         = useState('')
+  const [otp, setOtp]             = useState('')
+  const [otpDisplay, setOtpDisplay] = useState('') // shown to user (demo mode)
+  const [userName, setUserName]   = useState('')
+  const [newPw, setNewPw]         = useState('')
+  const [confirmPw, setConfirmPw] = useState('')
+  const [showPw, setShowPw]       = useState(false)
+  const [loading, setLoading]     = useState(false)
+  const [error, setError]         = useState('')
+  const [success, setSuccess]     = useState(false)
+
+  const LoadingDots = () => (
+    <span className="flex gap-1 justify-center">
+      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
+      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
+      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
+    </span>
+  )
+
+  async function handleRequestOTP(e) {
+    e.preventDefault()
+    setError('')
+    if (!email.trim()) { setError('Please enter your email address.'); return }
+    setLoading(true)
+    try {
+      const res  = await fetch('http://localhost:5000/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim().toLowerCase() })
+      })
+      const data = await res.json()
+      if (data.success) {
+        setOtpDisplay(data.otp || '')   // demo: show OTP in UI
+        setUserName(data.name || '')
+        setStep(2)
+      } else {
+        setError(data.error || 'Something went wrong.')
+      }
+    } catch {
+      setError('Could not connect to server.')
+    }
+    setLoading(false)
+  }
+
+  async function handleResetPassword(e) {
+    e.preventDefault()
+    setError('')
+    if (!otp.trim() || !newPw || !confirmPw) { setError('Please fill all fields.'); return }
+    if (newPw !== confirmPw) { setError('Passwords do not match.'); return }
+    if (newPw.length < 6)    { setError('Password must be at least 6 characters.'); return }
+    setLoading(true)
+    try {
+      const res  = await fetch('http://localhost:5000/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), otp: otp.trim(), new_password: newPw })
+      })
+      const data = await res.json()
+      if (data.success) {
+        setSuccess(true)
+      } else {
+        setError(data.error || 'Reset failed. Try again.')
+      }
+    } catch {
+      setError('Could not connect to server.')
+    }
+    setLoading(false)
+  }
+
+  // ── Success screen ───────────────────────────────────────────────────────
+  if (success) {
+    return (
+      <div className="space-y-5 text-center">
+        <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mx-auto">
+          <CheckCircle2 size={32} className="text-emerald-400" />
+        </div>
+        <div>
+          <p className="text-lg font-semibold text-white">Password Reset!</p>
+          <p className="text-xs text-slate-400 mt-1">Your password has been updated successfully.</p>
+        </div>
+        <button onClick={onBack}
+          className="w-full btn-primary text-white py-2.5 rounded-xl text-sm font-medium flex items-center justify-center gap-2 cursor-pointer">
+          <ArrowRight size={15} /> Back to Sign In
+        </button>
+      </div>
+    )
+  }
+
+  // ── Step 1: Enter email ──────────────────────────────────────────────────
+  if (step === 1) {
+    return (
+      <form onSubmit={handleRequestOTP} className="space-y-4">
+        <div>
+          <p className="text-lg font-semibold text-white mb-1">Forgot Password?</p>
+          <p className="text-xs text-slate-500">Enter your registered email and we'll generate a reset OTP for you.</p>
+        </div>
+
+        <div className="relative">
+          <Mail size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+          <input
+            type="email"
+            placeholder="Email address"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2.5 text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-blue-500/50 transition-all"
+          />
+        </div>
+
+        {error && <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">{error}</p>}
+
+        <button type="submit" disabled={loading}
+          className="w-full btn-primary text-white py-2.5 rounded-xl text-sm font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60">
+          {loading ? <LoadingDots /> : <><KeyRound size={15} /> Generate OTP</>}
+        </button>
+
+        <p className="text-center text-xs text-slate-500">
+          Remembered it?{' '}
+          <button type="button" onClick={onBack} className="text-blue-400 hover:text-blue-300 cursor-pointer">Back to Sign In</button>
+        </p>
+      </form>
+    )
+  }
+
+  // ── Step 2: Enter OTP + new password ─────────────────────────────────────
+  return (
+    <form onSubmit={handleResetPassword} className="space-y-4">
+      <div>
+        <p className="text-lg font-semibold text-white mb-1">
+          Reset Password{userName ? `, ${userName.split(' ')[0]}` : ''}
+        </p>
+        <p className="text-xs text-slate-500">Enter the OTP and your new password.</p>
+      </div>
+
+      {/* Demo OTP display — in production this would be sent via email */}
+      {otpDisplay && (
+        <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-3">
+          <div className="flex items-center gap-2 mb-1">
+            <ShieldCheck size={13} className="text-amber-400" />
+            <span className="text-xs text-amber-300 font-semibold">Your OTP (demo mode)</span>
+          </div>
+          <p className="text-2xl font-mono font-bold text-white tracking-[0.3em] text-center py-1">{otpDisplay}</p>
+          <p className="text-xs text-amber-400/70 text-center mt-1">Valid for 15 minutes · In production this would be emailed</p>
+        </div>
+      )}
+
+      {/* OTP input */}
+      <div className="relative">
+        <ShieldCheck size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+        <input
+          type="text"
+          inputMode="numeric"
+          maxLength={6}
+          placeholder="6-digit OTP"
+          value={otp}
+          onChange={e => setOtp(e.target.value.replace(/\D/g, ''))}
+          className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2.5 text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-blue-500/50 font-mono tracking-widest transition-all"
+        />
+      </div>
+
+      {/* New password */}
+      <div className="relative">
+        <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+        <input
+          type={showPw ? 'text' : 'password'}
+          placeholder="New password"
+          value={newPw}
+          onChange={e => setNewPw(e.target.value)}
+          className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-10 py-2.5 text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-blue-500/50 transition-all"
+        />
+        <button type="button" onClick={() => setShowPw(v => !v)}
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer">
+          {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
+        </button>
+      </div>
+
+      {/* Confirm password */}
+      <div className="relative">
+        <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+        <input
+          type={showPw ? 'text' : 'password'}
+          placeholder="Confirm new password"
+          value={confirmPw}
+          onChange={e => setConfirmPw(e.target.value)}
+          className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2.5 text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-blue-500/50 transition-all"
+        />
+      </div>
+
+      {error && <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">{error}</p>}
+
+      <button type="submit" disabled={loading}
+        className="w-full btn-primary text-white py-2.5 rounded-xl text-sm font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60">
+        {loading ? <LoadingDots /> : <><ShieldCheck size={15} /> Reset Password</>}
+      </button>
+
+      <div className="flex items-center justify-between text-xs">
+        <button type="button" onClick={() => { setStep(1); setOtpDisplay(''); setOtp('') }}
+          className="text-slate-500 hover:text-slate-300 flex items-center gap-1 cursor-pointer transition-colors">
+          <RefreshCw size={11} /> Request new OTP
+        </button>
+        <button type="button" onClick={onBack}
+          className="text-blue-400 hover:text-blue-300 cursor-pointer">
+          Back to Sign In
+        </button>
+      </div>
+    </form>
+  )
+}
+
+
 export default function Auth({ onLogin }) {
+  const { tr } = useLang()
   const [tab, setTab] = useState("login")
 
-  const [loginEmail, setLoginEmail] = useState("")
+  const [loginEmail, setLoginEmail]       = useState("")
   const [loginPassword, setLoginPassword] = useState("")
-  const [showLoginPw, setShowLoginPw] = useState(false)
-  const [loginError, setLoginError] = useState("")
-  const [loginLoading, setLoginLoading] = useState(false)
+  const [showLoginPw, setShowLoginPw]     = useState(false)
+  const [loginError, setLoginError]       = useState("")
+  const [loginLoading, setLoginLoading]   = useState(false)
 
-  const [regName, setRegName] = useState("")
-  const [regEmail, setRegEmail] = useState("")
-  const [regPassword, setRegPassword] = useState("")
-  const [regConfirm, setRegConfirm] = useState("")
-  const [regPhone, setRegPhone] = useState("")
-  const [regState, setRegState] = useState("")
-  const [regCategory, setRegCategory] = useState("General")
-  const [regDob, setRegDob] = useState("")
-  const [showRegPw, setShowRegPw] = useState(false)
+  const [regName, setRegName]           = useState("")
+  const [regEmail, setRegEmail]         = useState("")
+  const [regPassword, setRegPassword]   = useState("")
+  const [regConfirm, setRegConfirm]     = useState("")
+  const [regPhone, setRegPhone]         = useState("")
+  const [regState, setRegState]         = useState("")
+  const [regCategory, setRegCategory]   = useState("General")
+  const [regDob, setRegDob]             = useState("")
+  const [showRegPw, setShowRegPw]       = useState(false)
   const [showRegConfirm, setShowRegConfirm] = useState(false)
-  const [regError, setRegError] = useState("")
-  const [regLoading, setRegLoading] = useState(false)
+  const [regError, setRegError]         = useState("")
+  const [regLoading, setRegLoading]     = useState(false)
 
   async function handleLogin(e) {
     e.preventDefault()
     setLoginError("")
-    if (!loginEmail || !loginPassword) { setLoginError("Please fill in all fields."); return }
+    if (!loginEmail || !loginPassword) { setLoginError(tr('auth_fill_all')); return }
     setLoginLoading(true)
     try {
       const res = await fetch("http://localhost:5000/api/auth/login", {
@@ -69,18 +285,18 @@ export default function Auth({ onLogin }) {
       })
       const data = await res.json()
       if (data.success) { onLogin(data) }
-      else { setLoginError(data.error || "Login failed.") }
+      else { setLoginError(data.error || tr('auth_fill_all')) }
     } catch {
-      setLoginError("Could not connect to server. Make sure the backend is running.")
+      setLoginError(tr('auth_connecting'))
     } finally { setLoginLoading(false) }
   }
 
   async function handleRegister(e) {
     e.preventDefault()
     setRegError("")
-    if (!regName || !regEmail || !regPassword || !regConfirm) { setRegError("Name, email and password are required."); return }
-    if (regPassword !== regConfirm) { setRegError("Passwords do not match."); return }
-    if (regPassword.length < 6) { setRegError("Password must be at least 6 characters."); return }
+    if (!regName || !regEmail || !regPassword || !regConfirm) { setRegError(tr('auth_fill_req')); return }
+    if (regPassword !== regConfirm) { setRegError(tr('auth_pw_mismatch')); return }
+    if (regPassword.length < 6) { setRegError(tr('auth_pw_short')); return }
     setRegLoading(true)
     try {
       const res = await fetch("http://localhost:5000/api/auth/register", {
@@ -98,16 +314,30 @@ export default function Auth({ onLogin }) {
         const loginData = await loginRes.json()
         if (loginData.success) { onLogin(loginData) }
         else { setTab("login") }
-      } else { setRegError(data.error || "Registration failed.") }
+      } else { setRegError(data.error || tr('error_general')) }
     } catch {
-      setRegError("Could not connect to server. Make sure the backend is running.")
+      setRegError(tr('auth_connecting'))
     } finally { setRegLoading(false) }
   }
+
+  const LoadingDots = () => (
+    <span className="flex gap-1">
+      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
+      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
+      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
+    </span>
+  )
 
   return (
     <div className="min-h-screen bg-[#0B0F14] grid-bg flex items-center justify-center p-4">
       <div className="fixed top-1/4 left-1/4 w-96 h-96 orb opacity-30 pointer-events-none" />
-      <div className="fixed bottom-1/4 right-1/4 w-80 h-80 orb opacity-20 pointer-events-none" style={{ background: "radial-gradient(circle, rgba(159,122,234,0.3) 0%, rgba(99,179,237,0.2) 40%, transparent 70%)" }} />
+      <div className="fixed bottom-1/4 right-1/4 w-80 h-80 orb opacity-20 pointer-events-none"
+        style={{ background: "radial-gradient(circle, rgba(159,122,234,0.3) 0%, rgba(99,179,237,0.2) 40%, transparent 70%)" }} />
+
+      {/* Language switcher — top right */}
+      <div className="fixed top-4 right-4 z-50">
+        <LanguageDropdown />
+      </div>
 
       <div className="w-full max-w-md fade-in-up">
         <div className="flex items-center justify-center gap-3 mb-8">
@@ -116,60 +346,71 @@ export default function Auth({ onLogin }) {
           </div>
           <div>
             <h1 className="text-xl font-bold text-white">CivicAI</h1>
-            <p className="text-xs text-slate-500">Gov Services Platform</p>
+            <p className="text-xs text-slate-500">{tr('nav_platform')}</p>
           </div>
         </div>
 
         <div className="glass rounded-2xl p-6 glow-blue">
-          <div className="flex gap-1 p-1 bg-white/5 rounded-xl mb-6">
-            <button onClick={() => { setTab("login"); setLoginError("") }}
-              className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${tab === "login" ? "btn-primary text-white shadow-lg" : "text-slate-400 hover:text-slate-200"}`}>
-              Sign In
-            </button>
-            <button onClick={() => { setTab("register"); setRegError("") }}
-              className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${tab === "register" ? "btn-primary text-white shadow-lg" : "text-slate-400 hover:text-slate-200"}`}>
-              Register
-            </button>
-          </div>
+          {tab !== "forgot" && (
+            <div className="flex gap-1 p-1 bg-white/5 rounded-xl mb-6">
+              <button onClick={() => { setTab("login"); setLoginError("") }}
+                className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${tab === "login" ? "btn-primary text-white shadow-lg" : "text-slate-400 hover:text-slate-200"}`}>
+                {tr('auth_signin')}
+              </button>
+              <button onClick={() => { setTab("register"); setRegError("") }}
+                className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${tab === "register" ? "btn-primary text-white shadow-lg" : "text-slate-400 hover:text-slate-200"}`}>
+                {tr('auth_register')}
+              </button>
+            </div>
+          )}
 
           {tab === "login" && (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <p className="text-lg font-semibold text-white mb-1">Welcome back</p>
-                <p className="text-xs text-slate-500">Sign in to your CivicAI account</p>
+                <p className="text-lg font-semibold text-white mb-1">{tr('auth_welcome')}</p>
+                <p className="text-xs text-slate-500">{tr('auth_signin_sub')}</p>
               </div>
-              <InputField icon={Mail} type="email" placeholder="Email address" value={loginEmail} onChange={e => setLoginEmail(e.target.value)} />
-              <InputField icon={Lock} type={showLoginPw ? "text" : "password"} placeholder="Password" value={loginPassword} onChange={e => setLoginPassword(e.target.value)}
+              <InputField icon={Mail} type="email" placeholder={tr('auth_email')} value={loginEmail} onChange={e => setLoginEmail(e.target.value)} />
+              <InputField icon={Lock} type={showLoginPw ? "text" : "password"} placeholder={tr('auth_password')} value={loginPassword} onChange={e => setLoginPassword(e.target.value)}
                 rightElement={<button type="button" onClick={() => setShowLoginPw(v => !v)} className="text-slate-500 hover:text-slate-300 cursor-pointer">{showLoginPw ? <EyeOff size={15} /> : <Eye size={15} />}</button>} />
               {loginError && <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">{loginError}</p>}
+              <div className="flex justify-end">
+                <button type="button" onClick={() => setTab("forgot")}
+                  className="text-xs text-slate-500 hover:text-blue-400 transition-colors cursor-pointer flex items-center gap-1">
+                  <KeyRound size={11} /> Forgot password?
+                </button>
+              </div>
               <button type="submit" disabled={loginLoading}
                 className="w-full btn-primary text-white py-2.5 rounded-xl text-sm font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60">
-                {loginLoading ? <span className="flex gap-1"><span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" /><span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" /><span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" /></span> : <>Sign In <ArrowRight size={15} /></>}
+                {loginLoading ? <LoadingDots /> : <>{tr('auth_signin')} <ArrowRight size={15} /></>}
               </button>
-              <p className="text-center text-xs text-slate-500">Don&apos;t have an account? <button type="button" onClick={() => setTab("register")} className="text-blue-400 hover:text-blue-300 cursor-pointer">Register here</button></p>
+              <p className="text-center text-xs text-slate-500">
+                {tr('auth_no_account')}{' '}
+                <button type="button" onClick={() => setTab("register")} className="text-blue-400 hover:text-blue-300 cursor-pointer">{tr('auth_reg_here')}</button>
+              </p>
             </form>
           )}
 
           {tab === "register" && (
             <form onSubmit={handleRegister} className="space-y-3">
               <div>
-                <p className="text-lg font-semibold text-white mb-1">Create account</p>
-                <p className="text-xs text-slate-500">Join CivicAI to access government services</p>
+                <p className="text-lg font-semibold text-white mb-1">{tr('auth_create')}</p>
+                <p className="text-xs text-slate-500">{tr('auth_create_sub')}</p>
               </div>
-              <InputField icon={User} placeholder="Full name" value={regName} onChange={e => setRegName(e.target.value)} />
-              <InputField icon={Mail} type="email" placeholder="Email address" value={regEmail} onChange={e => setRegEmail(e.target.value)} />
+              <InputField icon={User}  placeholder={tr('auth_fullname')} value={regName}     onChange={e => setRegName(e.target.value)} />
+              <InputField icon={Mail}  type="email" placeholder={tr('auth_email')} value={regEmail} onChange={e => setRegEmail(e.target.value)} />
               <div className="grid grid-cols-2 gap-3">
-                <InputField icon={Lock} type={showRegPw ? "text" : "password"} placeholder="Password" value={regPassword} onChange={e => setRegPassword(e.target.value)}
+                <InputField icon={Lock} type={showRegPw ? "text" : "password"} placeholder={tr('auth_password')} value={regPassword} onChange={e => setRegPassword(e.target.value)}
                   rightElement={<button type="button" onClick={() => setShowRegPw(v => !v)} className="text-slate-500 hover:text-slate-300 cursor-pointer">{showRegPw ? <EyeOff size={13} /> : <Eye size={13} />}</button>} />
-                <InputField icon={Lock} type={showRegConfirm ? "text" : "password"} placeholder="Confirm" value={regConfirm} onChange={e => setRegConfirm(e.target.value)}
+                <InputField icon={Lock} type={showRegConfirm ? "text" : "password"} placeholder={tr('auth_confirm')} value={regConfirm} onChange={e => setRegConfirm(e.target.value)}
                   rightElement={<button type="button" onClick={() => setShowRegConfirm(v => !v)} className="text-slate-500 hover:text-slate-300 cursor-pointer">{showRegConfirm ? <EyeOff size={13} /> : <Eye size={13} />}</button>} />
               </div>
-              <InputField icon={Phone} type="tel" placeholder="Phone number (optional)" value={regPhone} onChange={e => setRegPhone(e.target.value)} />
+              <InputField icon={Phone} type="tel" placeholder={tr('auth_phone')} value={regPhone} onChange={e => setRegPhone(e.target.value)} />
               <div className="relative">
                 <MapPin size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
                 <select value={regState} onChange={e => setRegState(e.target.value)}
                   className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-blue-500/50 transition-all appearance-none cursor-pointer">
-                  <option value="" className="bg-[#0B0F14]">Select state (optional)</option>
+                  <option value="" className="bg-[#0B0F14]">{tr('auth_state')}</option>
                   {INDIAN_STATES.map(s => <option key={s} value={s} className="bg-[#0B0F14]">{s}</option>)}
                 </select>
               </div>
@@ -187,13 +428,20 @@ export default function Auth({ onLogin }) {
               {regError && <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">{regError}</p>}
               <button type="submit" disabled={regLoading}
                 className="w-full btn-primary text-white py-2.5 rounded-xl text-sm font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60">
-                {regLoading ? <span className="flex gap-1"><span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" /><span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" /><span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" /></span> : <>Create Account <UserPlus size={15} /></>}
+                {regLoading ? <LoadingDots /> : <>{tr('auth_create')} <UserPlus size={15} /></>}
               </button>
-              <p className="text-center text-xs text-slate-500">Already have an account? <button type="button" onClick={() => setTab("login")} className="text-blue-400 hover:text-blue-300 cursor-pointer">Sign in</button></p>
+              <p className="text-center text-xs text-slate-500">
+                {tr('auth_have_account')}{' '}
+                <button type="button" onClick={() => setTab("login")} className="text-blue-400 hover:text-blue-300 cursor-pointer">{tr('auth_sign_here')}</button>
+              </p>
             </form>
           )}
+
+          {tab === "forgot" && (
+            <ForgotPassword onBack={() => setTab("login")} />
+          )}
         </div>
-        <p className="text-center text-xs text-slate-600 mt-4">Secure · Private · Government-grade</p>
+        <p className="text-center text-xs text-slate-600 mt-4">{tr('auth_secure')}</p>
       </div>
     </div>
   )

@@ -1,19 +1,23 @@
 import { ArrowRight, MessageSquare, FileText, Star, Shield, Zap, Globe } from 'lucide-react'
-
-const features = [
-  { icon: MessageSquare, title: 'AI-Powered Chat', desc: 'Get instant answers to any government service query in plain language', color: 'text-blue-400', bg: 'bg-blue-500/10' },
-  { icon: FileText, title: 'Document Vault', desc: 'Securely store and manage all your important documents in one place', color: 'text-purple-400', bg: 'bg-purple-500/10' },
-  { icon: Star, title: 'Scheme Matcher', desc: 'AI analyzes your profile and recommends schemes you actually qualify for', color: 'text-amber-400', bg: 'bg-amber-500/10' },
-  { icon: Shield, title: 'Verified & Secure', desc: 'End-to-end encrypted with government-grade security standards', color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
-]
+import { useLang } from '../i18n/LanguageContext'
+import LanguageDropdown from '../components/LanguageDropdown'
 
 const chatPreview = [
   { role: 'user', text: 'Am I eligible for PM Awas Yojana?' },
-  { role: 'ai', text: 'Based on your income and location, you qualify for PMAY Urban. You can get a subsidy of up to ₹2.5 lakh. Want me to guide you through the application?' },
+  { role: 'ai',   text: 'Based on your income and location, you qualify for PMAY Urban. You can get a subsidy of up to ₹2.5 lakh. Want me to guide you through the application?' },
   { role: 'user', text: 'Yes, what documents do I need?' },
 ]
 
 export default function Landing({ onEnter }) {
+  const { tr } = useLang()
+
+  const features = [
+    { icon: MessageSquare, title: tr('feat_chat_title'),   desc: tr('feat_chat_desc'),   color: 'text-blue-400',    bg: 'bg-blue-500/10'    },
+    { icon: FileText,      title: tr('feat_doc_title'),    desc: tr('feat_doc_desc'),    color: 'text-purple-400',  bg: 'bg-purple-500/10'  },
+    { icon: Star,          title: tr('feat_scheme_title'), desc: tr('feat_scheme_desc'), color: 'text-amber-400',   bg: 'bg-amber-500/10'   },
+    { icon: Shield,        title: tr('feat_sec_title'),    desc: tr('feat_sec_desc'),    color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
+  ]
+
   return (
     <div className="min-h-screen grid-bg noise-bg overflow-hidden">
       {/* Nav */}
@@ -25,12 +29,9 @@ export default function Landing({ onEnter }) {
           <span className="font-semibold text-white">CivicAI</span>
         </div>
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs text-slate-400 glass px-3 py-1.5 rounded-full">
-            <Globe size={12} className="text-blue-400" />
-            Available in 12 languages
-          </div>
+          <LanguageDropdown />
           <button onClick={onEnter} className="btn-primary text-white text-sm px-5 py-2 rounded-xl font-medium cursor-pointer">
-            Launch App
+            {tr('landing_launch')}
           </button>
         </div>
       </nav>
@@ -45,35 +46,35 @@ export default function Landing({ onEnter }) {
         <div className="relative z-10">
           <div className="inline-flex items-center gap-2 glass px-4 py-2 rounded-full text-xs text-blue-300 mb-8 border border-blue-500/20">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shadow-[0_0_6px_rgba(99,179,237,0.8)]" />
-            Powered by NLP + Machine Learning
+            {tr('landing_tag')}
           </div>
 
           <h1 className="text-5xl font-bold text-white leading-tight max-w-3xl mx-auto">
-            AI Assistant for{' '}
-            <span className="gradient-text text-glow">Smarter Government</span>
-            {' '}Services
+            {tr('landing_h1a')}{' '}
+            <span className="gradient-text text-glow">{tr('landing_h1b')}</span>
+            {' '}{tr('landing_h1c')}
           </h1>
 
           <p className="text-slate-400 text-lg mt-6 max-w-xl mx-auto leading-relaxed">
-            Resolve queries instantly, discover eligible schemes, and manage documents — all through one intelligent platform built for every citizen.
+            {tr('landing_sub')}
           </p>
 
           <div className="flex items-center justify-center gap-4 mt-10">
             <button onClick={onEnter}
               className="btn-primary text-white px-7 py-3 rounded-xl font-medium flex items-center gap-2 cursor-pointer text-sm">
-              Start Chat
+              {tr('landing_start')}
               <ArrowRight size={16} />
             </button>
             <button onClick={onEnter}
               className="glass text-slate-300 px-7 py-3 rounded-xl font-medium text-sm hover:text-white hover:border-white/20 transition-all cursor-pointer">
-              Explore Services
+              {tr('landing_explore')}
             </button>
           </div>
 
           <div className="flex items-center justify-center gap-6 mt-8 text-xs text-slate-600">
-            <span>✓ Free for all citizens</span>
-            <span>✓ No registration required</span>
-            <span>✓ 500+ schemes covered</span>
+            <span>{tr('landing_free')}</span>
+            <span>{tr('landing_noreg')}</span>
+            <span>{tr('landing_schemes')}</span>
           </div>
         </div>
 
@@ -144,7 +145,7 @@ export default function Landing({ onEnter }) {
           </div>
           <span className="text-slate-500 text-xs">CivicAI · Government Services Platform</span>
         </div>
-        <p className="text-slate-600 text-xs">Built for citizens of India · 2026</p>
+        <p className="text-slate-600 text-xs">{tr('footer_built')}</p>
       </footer>
     </div>
   )
