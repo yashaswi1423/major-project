@@ -1,5 +1,6 @@
-﻿"""
-CivicAI NLP Engine ΓÇö powered by Google Gemini 2.5 Flash
+﻿# -*- coding: utf-8 -*-
+"""
+CivicAI NLP Engine — powered by Google Gemini
 Falls back to rule-based responses if Gemini is unavailable.
 """
 
@@ -7,32 +8,33 @@ import os
 import re
 import google.generativeai as genai
 
-# ΓöÇΓöÇ Gemini setup ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+# ── Gemini setup ──────────────────────────────────────────────────────────────
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-GEMINI_MODEL   = "gemini-3.6-flash"
+GEMINI_MODEL   = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
 
 genai.configure(api_key=GEMINI_API_KEY)
 _gemini_model = genai.GenerativeModel(GEMINI_MODEL)
 
-# ΓöÇΓöÇ System prompt ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+# ── System prompt ─────────────────────────────────────────────────────────────
 SYSTEM_PROMPT = """You are CivicAI, an intelligent assistant for Indian government services.
 Your focus areas are:
-1. Financial schemes ΓÇö PM Mudra Yojana, Atal Pension Yojana, PM Jeevan Jyoti Bima, PM Suraksha Bima, Stand Up India, Startup India Seed Fund, PM SVANidhi, DDU-GKY, PM Kisan, PM Fasal Bima, Jal Jeevan Mission, PM Ujjwala, PM Garib Kalyan Anna Yojana, NSAP
-2. Educational schemes ΓÇö National Scholarship Portal (NSP), PM Scholarship Scheme (PMSS), Beti Bachao Beti Padhao, Sukanya Samriddhi Yojana, National Apprenticeship Promotion Scheme
+1. Financial schemes — PM Mudra Yojana, Atal Pension Yojana, PM Jeevan Jyoti Bima, PM Suraksha Bima, Stand Up India, Startup India Seed Fund, PM SVANidhi, DDU-GKY, PM Kisan, PM Fasal Bima, Jal Jeevan Mission, PM Ujjwala, PM Garib Kalyan Anna Yojana, NSAP
+2. Educational schemes — National Scholarship Portal (NSP), PM Scholarship Scheme (PMSS), Beti Bachao Beti Padhao, Sukanya Samriddhi Yojana, National Apprenticeship Promotion Scheme
+3. Housing schemes — PM Awas Yojana (Urban & Gramin)
+4. Health schemes — Ayushman Bharat (PMJAY), Janani Suraksha Yojana, PM Matru Vandana Yojana
 
 Rules:
 - Answer concisely and clearly
 - Always mention eligibility criteria, required documents, and how to apply when relevant
-- If asked about a scheme outside your focus (housing, health), briefly mention it but redirect to financial/educational schemes
 - Use bullet points for lists
 - Include helpline numbers and portal links when available
-- Be empathetic and helpful ΓÇö users are ordinary Indian citizens
-- Support questions in English, Hindi (αñ╣αñ┐αñéαñªαÑÇ), Telugu (α░ñα▒åα░▓α▒üα░ùα▒ü), and Kannada (α▓òα▓¿α│ìα▓¿α▓í)
+- Be empathetic and helpful — users are ordinary Indian citizens
+- Support questions in English, Hindi (हिंदी), Telugu (తెలుగు), and Kannada (ಕನ್ನಡ)
 - Always respond in the SAME language the user wrote in
 - Keep responses under 300 words unless more detail is specifically requested
 """
 
-# ΓöÇΓöÇ Language detection hint ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+# ── Language detection hints ──────────────────────────────────────────────────
 LANG_HINTS = {
     'te': "The user is using Telugu language UI. If the message contains Telugu script or seems to be about Telugu-speaking regions, respond in Telugu.",
     'kn': "The user is using Kannada language UI. If the message contains Kannada script or seems to be about Karnataka, respond in Kannada.",
@@ -40,12 +42,27 @@ LANG_HINTS = {
     'en': "",
 }
 
-# ΓöÇΓöÇ Fallback rule-based responses ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+# ── Fallback rule-based responses ─────────────────────────────────────────────
 FALLBACK_RESPONSES = {
-    'en': "I can help you with Indian government schemes for financial assistance and education. Could you please be more specific? For example:\nΓÇó 'Am I eligible for PM Mudra Yojana?'\nΓÇó 'Documents needed for National Scholarship'\nΓÇó 'How to apply for Atal Pension Yojana?'",
-    'te': "α░¿α▒çα░¿α▒ü α░åα░░α▒ìα░Ñα░┐α░ò α░╕α░╣α░╛α░»α░é α░«α░░α░┐α░»α▒ü α░╡α░┐α░ªα▒ìα░»α░òα▒ü α░╕α░éα░¼α░éα░ºα░┐α░éα░Üα░┐α░¿ α░¬α▒ìα░░α░¡α▒üα░ñα▒ìα░╡ α░¬α░Ñα░òα░╛α░▓α▒ìα░▓α▒ï α░╕α░╣α░╛α░»α░é α░Üα▒çα░»α░ùα░▓α░¿α▒ü. α░ªα░»α░Üα▒çα░╕α░┐ α░«α░░α░┐α░éα░ñ α░╕α▒ìα░¬α░╖α▒ìα░ƒα░éα░ùα░╛ α░àα░íα░ùα░éα░íα░┐.",
-    'kn': "α▓¿α▓╛α▓¿α│ü α▓åα▓░α│ìα▓Ñα▓┐α▓ò α▓¿α│åα▓░α▓╡α│ü α▓«α▓ñα│ìα▓ñα│ü α▓╢α▓┐α▓òα│ìα▓╖α▓ú α▓»α│ïα▓£α▓¿α│åα▓ùα▓│ α▓¼α▓ùα│ìα▓ùα│å α▓╕α▓╣α▓╛α▓» α▓«α▓╛α▓íα▓¼α▓▓α│ìα▓▓α│å. α▓ªα▓»α▓╡α▓┐α▓ƒα│ìα▓ƒα│ü α▓╣α│åα▓Üα│ìα▓Üα│ü α▓¿α▓┐α▓ûα▓░α▓╡α▓╛α▓ùα▓┐ α▓òα│çα▓│α▓┐.",
-    'hi': "αñ«αÑêαñé αñ╡αñ┐αññαÑìαññαÑÇαñ» αñ╕αñ╣αñ╛αñ»αññαñ╛ αñöαñ░ αñ╢αñ┐αñòαÑìαñ╖αñ╛ αñ╕αÑç αñ╕αñéαñ¼αñéαñºαñ┐αññ αñ╕αñ░αñòαñ╛αñ░αÑÇ αñ»αÑïαñ£αñ¿αñ╛αñôαñé αñ«αÑçαñé αñ«αñªαñª αñòαñ░ αñ╕αñòαññαñ╛ αñ╣αÑéαñüαÑñ αñòαÑâαñ¬αñ»αñ╛ αñàαñºαñ┐αñò αñ╡αñ┐αñ╢αñ┐αñ╖αÑìαñƒ αñ░αÑéαñ¬ αñ╕αÑç αñ¬αÑéαñ¢αÑçαñéαÑñ",
+    'en': (
+        "I can help you with Indian government schemes for financial assistance and education. "
+        "Could you please be more specific? For example:\n"
+        "• 'Am I eligible for PM Mudra Yojana?'\n"
+        "• 'Documents needed for National Scholarship'\n"
+        "• 'How to apply for Atal Pension Yojana?'"
+    ),
+    'te': (
+        "నేను ఆర్థిక సహాయం మరియు విద్యకు సంబంధించిన ప్రభుత్వ పథకాల సహాయం చేయగలను. "
+        "దయచేసి మరింత స్పష్టంగా అడగండి."
+    ),
+    'kn': (
+        "ನಾನು ಆರ್ಥಿಕ ನೆರವು ಮತ್ತು ಶಿಕ್ಷಣ ಯೋಜನೆಗಳ ಬಗ್ಗೆ ಸಹಾಯ ಮಾಡಬಲ್ಲೆ. "
+        "ದಯವಿಟ್ಟು ಹೆಚ್ಚು ನಿರ್ದಿಷ್ಟವಾಗಿ ಕೇಳಿ."
+    ),
+    'hi': (
+        "मैं वित्तीय सहायता और शिक्षा से संबंधित सरकारी योजनाओं में मदद कर सकता हूँ। "
+        "कृपया अधिक विशिष्ट रूप से पूछें।"
+    ),
 }
 
 
@@ -138,7 +155,10 @@ def get_apply_guide(scheme_name: str, scheme_details: str = '',
 
     except Exception as e:
         print(f"[Gemini apply-guide error] {e}")
-        return f"To apply for {scheme_name}, please visit the official government portal or your nearest Common Service Centre (CSC). Helpline: 1800-11-0001"
+        return (
+            f"To apply for {scheme_name}, please visit the official government portal "
+            f"or your nearest Common Service Centre (CSC). Helpline: 1800-11-0001"
+        )
 
 
 def _fallback_response(message: str, lang: str) -> str:
@@ -146,15 +166,35 @@ def _fallback_response(message: str, lang: str) -> str:
     msg = message.lower()
 
     if any(w in msg for w in ['mudra', 'loan', 'business']):
-        return "PM Mudra Yojana offers collateral-free loans up to Γé╣10 lakh for small businesses. Apply at any bank or mudra.org.in"
+        return (
+            "PM Mudra Yojana offers collateral-free loans up to ₹10 lakh for small businesses. "
+            "Apply at any bank or mudra.org.in"
+        )
     if any(w in msg for w in ['scholarship', 'nsp', 'education', 'student']):
-        return "National Scholarship Portal (NSP) offers up to Γé╣50,000/year for SC/ST/OBC students with family income below Γé╣2.5 lakh. Apply at scholarships.gov.in"
+        return (
+            "National Scholarship Portal (NSP) offers up to ₹50,000/year for SC/ST/OBC students "
+            "with family income below ₹2.5 lakh. Apply at scholarships.gov.in"
+        )
     if any(w in msg for w in ['pension', 'atal', 'retirement']):
-        return "Atal Pension Yojana guarantees Γé╣1,000ΓÇô5,000/month pension after age 60 for workers aged 18ΓÇô40. Enroll at your bank."
+        return (
+            "Atal Pension Yojana guarantees ₹1,000–5,000/month pension after age 60 "
+            "for workers aged 18–40. Enroll at your bank."
+        )
     if any(w in msg for w in ['kisan', 'farmer', 'agriculture']):
-        return "PM Kisan gives Γé╣6,000/year to small farmers in 3 installments. Register at pmkisan.gov.in or nearest CSC."
-    if any(w in msg for w in ['hello', 'hi', 'namaste', 'α░¿α░«α░╕α▒ìα░òα░╛α░░α░é', 'α▓¿α▓«α▓╕α│ìα▓òα▓╛α▓░', 'αñ¿αñ«αñ╕αÑìαññαÑç']):
+        return (
+            "PM Kisan gives ₹6,000/year to small farmers in 3 installments. "
+            "Register at pmkisan.gov.in or nearest CSC."
+        )
+    if any(w in msg for w in ['ration', 'food', 'pds', 'anna']):
+        return (
+            "To apply for a Ration Card:\n"
+            "1. Visit your nearest Tehsil/Block office or State Food Department portal\n"
+            "2. Fill the ration card application form\n"
+            "3. Submit documents: Aadhaar card, address proof, income proof, family photo\n"
+            "4. For existing NFSA beneficiaries — collect free grain at your Fair Price Shop\n"
+            "Helpline: 1967"
+        )
+    if any(w in msg for w in ['hello', 'hi', 'namaste', 'నమస్కారం', 'ನಮಸ್ಕಾರ', 'नमस्ते']):
         return FALLBACK_RESPONSES.get(lang, FALLBACK_RESPONSES['en'])
 
     return FALLBACK_RESPONSES.get(lang, FALLBACK_RESPONSES['en'])
-
