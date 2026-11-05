@@ -59,7 +59,7 @@ function SchemeDetailModal({ scheme, onClose, user }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
-      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto glass rounded-2xl border border-white/10 shadow-2xl fade-in-up"
+      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto glass rounded-2xl border border-white/10 shadow-2xl fade-in-scale"
         onClick={e => e.stopPropagation()}>
 
         <div className={`p-5 border-b border-white/5 ${colors.bg} rounded-t-2xl`}>
@@ -241,7 +241,8 @@ export default function SavedSchemes({ user }) {
               <div
                 key={i}
                 onClick={() => setSelected(scheme)}
-                className="glass rounded-2xl p-3 sm:p-4 card-hover flex items-center gap-3 cursor-pointer group"
+                className="glass rounded-2xl p-3 sm:p-4 card-hover scheme-card flex items-center gap-3 cursor-pointer group fade-in-up"
+                style={{ animationDelay: `${i * 0.05}s` }}
               >
                 <div className={`w-9 h-9 ${colors.bg} rounded-xl flex items-center justify-center flex-shrink-0`}>
                   <Icon size={16} className={colors.text} />

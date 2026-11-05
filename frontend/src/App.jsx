@@ -144,7 +144,7 @@ export default function App() {
             <ChatWindow user={user} />
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto overflow-x-hidden">
+          <div key={active} className="flex-1 overflow-y-auto overflow-x-hidden fade-in-up">
             {active === "profile" ? (
               <Profile user={user} onUserUpdate={handleUserUpdate} />
             ) : View ? (

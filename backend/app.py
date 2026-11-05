@@ -594,12 +594,47 @@ def dashboard_stats():
 def get_schemes():
     category = request.args.get('category')
     focus    = request.args.get('focus')
+    search   = request.args.get('search', '').lower().strip()
     schemes  = load_schemes()
     if category:
         schemes = [s for s in schemes if s['category'] == category]
     if focus == 'financial_education':
         schemes = [s for s in schemes if s.get('category', '') in FINANCIAL_EDU_CATEGORIES]
+    if search:
+        schemes = [s for s in schemes if
+                   search in s['name'].lower() or
+                   search in s.get('description', '').lower() or
+                   search in s.get('benefit', '').lower() or
+                   search in s.get('category', '').lower()]
     return jsonify(schemes)
+
+
+@app.route('/api/scheme/compare', methods=['POST'])
+def compare_schemes():
+    """Compare multiple schemes using Gemini."""
+    data         = request.get_json()
+    scheme_names = data.get('scheme_names', [])
+    lang         = data.get('lang', 'en')
+
+    if not scheme_names or len(scheme_names) < 2:
+        return jsonify({'error': 'Provide at least 2 scheme names to compare'}), 400
+
+    from nlp_engine import get_scheme_comparison
+    comparison = get_scheme_comparison(scheme_names, lang)
+    return jsonify({'comparison': comparison})
+
+
+@app.route('/api/scheme/details/<path:scheme_name>', methods=['GET'])
+def get_scheme_details(scheme_name):
+    """Get full details of a single scheme by name."""
+    schemes = load_schemes()
+    scheme  = next((s for s in schemes if s['name'].lower() == scheme_name.lower()), None)
+    if not scheme:
+        # Try partial match
+        scheme = next((s for s in schemes if scheme_name.lower() in s['name'].lower()), None)
+    if not scheme:
+        return jsonify({'error': 'Scheme not found'}), 404
+    return jsonify(scheme)
 
 
 @app.route('/api/health', methods=['GET'])
