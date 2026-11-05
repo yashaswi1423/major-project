@@ -8,5 +8,18 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     proxy: { '/api': 'http://localhost:5000' }
+  },
+  preview: {
+    proxy: { '/api': 'http://localhost:5000' }
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ['react', 'react-dom'],
+          icons:  ['lucide-react'],
+        }
+      }
+    }
   }
 })

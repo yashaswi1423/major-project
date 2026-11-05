@@ -6,6 +6,14 @@ import uuid
 from datetime import datetime, timedelta
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
+
+# Auto-load .env if python-dotenv is installed
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass  # dotenv optional — env vars can be set directly
+
 from supabase import create_client, Client
 from nlp_engine import get_response, get_response_with_docs
 

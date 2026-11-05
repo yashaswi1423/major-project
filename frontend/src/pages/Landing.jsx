@@ -1,151 +1,211 @@
-import { ArrowRight, MessageSquare, FileText, Star, Shield, Zap, Globe } from 'lucide-react'
+import { ArrowRight, MessageSquare, FileText, CheckSquare, Lock } from 'lucide-react'
 import { useLang } from '../i18n/LanguageContext'
 import LanguageDropdown from '../components/LanguageDropdown'
 
 const chatPreview = [
   { role: 'user', text: 'Am I eligible for PM Awas Yojana?' },
-  { role: 'ai',   text: 'Based on your income and location, you qualify for PMAY Urban. You can get a subsidy of up to ₹2.5 lakh. Want me to guide you through the application?' },
+  { role: 'ai',   text: 'Based on your income and location, you qualify for PMAY Urban. You can get an interest subsidy of up to ₹2.5 lakh on your home loan. Want me to list the documents you need?' },
   { role: 'user', text: 'Yes, what documents do I need?' },
 ]
 
-export default function Landing({ onEnter }) {
+const features = [
+  {
+    icon: MessageSquare,
+    title: 'Scheme Queries in Plain Language',
+    desc:  'Ask questions about government schemes in English, Hindi, Telugu, or Kannada. Get accurate, sourced answers without navigating government portals.',
+    accent: 'text-blue-400',
+    bg:     'bg-blue-500/10',
+  },
+  {
+    icon: CheckSquare,
+    title: 'Eligibility Check',
+    desc:  'Enter your age, income, category, and state. The system checks your profile against all 24 loaded schemes and shows your match percentage.',
+    accent: 'text-emerald-400',
+    bg:     'bg-emerald-500/10',
+  },
+  {
+    icon: FileText,
+    title: 'Document Vault',
+    desc:  'Upload Aadhaar, income certificates, and other documents once. The AI references them when answering eligibility and application questions.',
+    accent: 'text-amber-400',
+    bg:     'bg-amber-500/10',
+  },
+  {
+    icon: Lock,
+    title: 'Account and Data Security',
+    desc:  'Passwords are hashed with PBKDF2-SHA256. Documents are stored server-side and never shared with third parties. See our Privacy Policy for details.',
+    accent: 'text-slate-400',
+    bg:     'bg-slate-500/10',
+  },
+]
+
+export default function Landing({ onEnter, onPrivacy, onTerms }) {
   const { tr } = useLang()
 
-  const features = [
-    { icon: MessageSquare, title: tr('feat_chat_title'),   desc: tr('feat_chat_desc'),   color: 'text-blue-400',    bg: 'bg-blue-500/10'    },
-    { icon: FileText,      title: tr('feat_doc_title'),    desc: tr('feat_doc_desc'),    color: 'text-purple-400',  bg: 'bg-purple-500/10'  },
-    { icon: Star,          title: tr('feat_scheme_title'), desc: tr('feat_scheme_desc'), color: 'text-amber-400',   bg: 'bg-amber-500/10'   },
-    { icon: Shield,        title: tr('feat_sec_title'),    desc: tr('feat_sec_desc'),    color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
-  ]
-
   return (
-    <div className="min-h-screen grid-bg noise-bg overflow-hidden">
-      {/* Nav */}
-      <nav className="flex items-center justify-between px-8 py-5 border-b border-white/5 glass sticky top-0 z-50">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 btn-primary rounded-lg flex items-center justify-center">
-            <Zap size={15} className="text-white" />
+    <div className="min-h-screen bg-[#0B0F14] grid-bg overflow-x-hidden">
+
+      {/* ── Nav ── */}
+      <nav className="flex items-center justify-between px-6 sm:px-10 py-4 border-b border-white/5 sticky top-0 z-50 bg-[#0B0F14]/90 backdrop-blur-sm">
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded bg-blue-600 flex items-center justify-center flex-shrink-0">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+              <path d="M7 1L13 4V10L7 13L1 10V4L7 1Z" stroke="white" strokeWidth="1.5" fill="none"/>
+              <circle cx="7" cy="7" r="2" fill="white"/>
+            </svg>
           </div>
-          <span className="font-semibold text-white">CivicAI</span>
+          <span className="font-semibold text-white text-sm tracking-tight">CivicAI</span>
         </div>
         <div className="flex items-center gap-3">
           <LanguageDropdown />
-          <button onClick={onEnter} className="btn-primary text-white text-sm px-5 py-2 rounded-xl font-medium cursor-pointer">
-            {tr('landing_launch')}
+          <button
+            onClick={onEnter}
+            className="btn-primary text-white text-sm px-4 py-2 rounded font-medium cursor-pointer"
+          >
+            Open App
           </button>
         </div>
       </nav>
 
-      {/* Hero */}
-      <section className="relative flex flex-col items-center text-center px-6 pt-24 pb-20">
-        {/* Glow orbs */}
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[400px] orb opacity-40 pointer-events-none" />
-        <div className="absolute top-20 left-1/4 w-64 h-64 rounded-full bg-purple-500/10 blur-3xl pointer-events-none" />
-        <div className="absolute top-20 right-1/4 w-64 h-64 rounded-full bg-blue-500/10 blur-3xl pointer-events-none" />
-
-        <div className="relative z-10">
-          <div className="inline-flex items-center gap-2 glass px-4 py-2 rounded-full text-xs text-blue-300 mb-8 border border-blue-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shadow-[0_0_6px_rgba(99,179,237,0.8)]" />
-            {tr('landing_tag')}
-          </div>
-
-          <h1 className="text-5xl font-bold text-white leading-tight max-w-3xl mx-auto">
-            {tr('landing_h1a')}{' '}
-            <span className="gradient-text text-glow">{tr('landing_h1b')}</span>
-            {' '}{tr('landing_h1c')}
-          </h1>
-
-          <p className="text-slate-400 text-lg mt-6 max-w-xl mx-auto leading-relaxed">
-            {tr('landing_sub')}
+      {/* ── Hero ── */}
+      <section className="max-w-4xl mx-auto px-6 sm:px-10 pt-20 pb-16">
+        <div className="max-w-2xl">
+          <p className="text-blue-400 text-xs font-medium uppercase tracking-widest mb-4">
+            Government Scheme Assistant
           </p>
-
-          <div className="flex items-center justify-center gap-4 mt-10">
-            <button onClick={onEnter}
-              className="btn-primary text-white px-7 py-3 rounded-xl font-medium flex items-center gap-2 cursor-pointer text-sm">
-              {tr('landing_start')}
-              <ArrowRight size={16} />
+          <h1 className="text-3xl sm:text-4xl font-bold text-white leading-snug">
+            Find the government schemes you are eligible for
+          </h1>
+          <p className="text-slate-400 text-base mt-5 leading-relaxed max-w-xl">
+            CivicAI is a citizen-facing tool that answers queries about central government schemes,
+            checks your eligibility across 24 programmes, and generates personalised application guides.
+            It works in English, Hindi, Telugu, and Kannada.
+          </p>
+          <div className="flex items-center gap-3 mt-8">
+            <button
+              onClick={onEnter}
+              className="btn-primary text-white px-5 py-2.5 rounded font-medium flex items-center gap-2 cursor-pointer text-sm"
+            >
+              Get Started
+              <ArrowRight size={15} />
             </button>
-            <button onClick={onEnter}
-              className="glass text-slate-300 px-7 py-3 rounded-xl font-medium text-sm hover:text-white hover:border-white/20 transition-all cursor-pointer">
-              {tr('landing_explore')}
+            <button
+              onClick={onEnter}
+              className="text-slate-400 px-5 py-2.5 rounded font-medium text-sm border border-white/10 hover:border-white/20 hover:text-slate-200 transition-colors cursor-pointer"
+            >
+              View Schemes
             </button>
           </div>
-
-          <div className="flex items-center justify-center gap-6 mt-8 text-xs text-slate-600">
-            <span>{tr('landing_free')}</span>
-            <span>{tr('landing_noreg')}</span>
-            <span>{tr('landing_schemes')}</span>
-          </div>
+          <p className="text-slate-600 text-xs mt-5">
+            No cost to use. Available to any Indian citizen. Data governed by our{' '}
+            <button onClick={onPrivacy} className="text-blue-400 hover:underline cursor-pointer">Privacy Policy</button>.
+          </p>
         </div>
+      </section>
 
-        {/* Chat Preview */}
-        <div className="relative z-10 mt-16 w-full max-w-lg">
-          <div className="glass rounded-3xl p-1 glow-blue">
-            <div className="bg-[#0D1117] rounded-2xl overflow-hidden">
-              {/* Chat header */}
-              <div className="flex items-center gap-3 px-5 py-4 border-b border-white/5">
-                <div className="w-8 h-8 btn-primary rounded-xl flex items-center justify-center">
-                  <Zap size={14} className="text-white" />
-                </div>
-                <div className="text-left">
-                  <p className="text-white text-xs font-medium">CivicAI Assistant</p>
-                  <div className="flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    <span className="text-emerald-400 text-xs">Online</span>
-                  </div>
+      {/* ── Chat preview ── */}
+      <section className="max-w-4xl mx-auto px-6 sm:px-10 pb-16">
+        <div className="border border-white/8 rounded-lg overflow-hidden max-w-lg">
+          <div className="flex items-center gap-3 px-4 py-3 border-b border-white/5 bg-[#0D1117]">
+            <div className="w-6 h-6 rounded bg-blue-600 flex items-center justify-center flex-shrink-0">
+              <svg width="11" height="11" viewBox="0 0 14 14" fill="none">
+                <path d="M7 1L13 4V10L7 13L1 10V4L7 1Z" stroke="white" strokeWidth="1.5" fill="none"/>
+                <circle cx="7" cy="7" r="2" fill="white"/>
+              </svg>
+            </div>
+            <div>
+              <p className="text-white text-xs font-medium leading-none">CivicAI Assistant</p>
+              <div className="flex items-center gap-1 mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="text-emerald-400 text-[10px]">Online</span>
+              </div>
+            </div>
+          </div>
+          <div className="p-4 space-y-3 bg-[#0B0F14]">
+            {chatPreview.map((m, i) => (
+              <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <div className={`max-w-[82%] px-3.5 py-2.5 rounded text-xs leading-relaxed
+                  ${m.role === 'user'
+                    ? 'bg-blue-700 text-white'
+                    : 'chat-ai text-slate-300'}`}>
+                  {m.text}
                 </div>
               </div>
-              {/* Messages */}
-              <div className="p-4 space-y-3">
-                {chatPreview.map((m, i) => (
-                  <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[80%] px-4 py-2.5 rounded-2xl text-xs leading-relaxed
-                      ${m.role === 'user' ? 'chat-user text-white rounded-tr-sm' : 'chat-ai text-slate-300 rounded-tl-sm'}`}>
-                      {m.text}
-                    </div>
-                  </div>
-                ))}
-                <div className="flex justify-start">
-                  <div className="chat-ai px-4 py-2.5 rounded-2xl rounded-tl-sm flex items-center gap-1.5">
-                    <span className="typing-dot w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" />
-                    <span className="typing-dot w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" />
-                    <span className="typing-dot w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" />
-                  </div>
-                </div>
+            ))}
+            <div className="flex justify-start">
+              <div className="chat-ai px-4 py-2.5 rounded flex items-center gap-1.5">
+                <span className="typing-dot w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" />
+                <span className="typing-dot w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" />
+                <span className="typing-dot w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" />
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Features */}
-      <section className="px-8 py-16 max-w-5xl mx-auto">
-        <p className="text-center text-xs text-slate-600 uppercase tracking-widest mb-10">Everything you need</p>
-        <div className="grid grid-cols-2 gap-4">
+      {/* ── Features ── */}
+      <section className="max-w-4xl mx-auto px-6 sm:px-10 pb-20">
+        <h2 className="text-white font-semibold text-base mb-6">What it does</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {features.map(f => {
             const Icon = f.icon
             return (
-              <div key={f.title} className="glass rounded-2xl p-6 card-hover">
-                <div className={`w-10 h-10 ${f.bg} rounded-xl flex items-center justify-center mb-4`}>
-                  <Icon size={18} className={f.color} />
+              <div key={f.title} className="border border-white/8 rounded-lg p-5 card-hover bg-white/[0.02]">
+                <div className={`w-8 h-8 ${f.bg} rounded flex items-center justify-center mb-3`}>
+                  <Icon size={16} className={f.accent} />
                 </div>
-                <h3 className="text-white font-medium text-sm">{f.title}</h3>
-                <p className="text-slate-500 text-xs mt-2 leading-relaxed">{f.desc}</p>
+                <h3 className="text-white font-medium text-sm mb-1.5">{f.title}</h3>
+                <p className="text-slate-500 text-xs leading-relaxed">{f.desc}</p>
               </div>
             )
           })}
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="border-t border-white/5 px-8 py-6 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 btn-primary rounded-md flex items-center justify-center">
-            <Zap size={11} className="text-white" />
-          </div>
-          <span className="text-slate-500 text-xs">CivicAI · Government Services Platform</span>
+      {/* ── Schemes covered ── */}
+      <section className="max-w-4xl mx-auto px-6 sm:px-10 pb-20">
+        <h2 className="text-white font-semibold text-base mb-4">Schemes covered</h2>
+        <p className="text-slate-500 text-xs mb-5 leading-relaxed max-w-lg">
+          The application currently includes 24 central government schemes across 8 categories.
+          All scheme details — eligibility criteria, required documents, and portal links — are sourced
+          from official government sources and verified at the time of inclusion.
+        </p>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {[
+            ['Housing', 2], ['Education', 4], ['Employment', 6],
+            ['Health', 3], ['Agriculture', 2], ['Pension', 2],
+            ['Insurance', 2], ['Welfare', 3],
+          ].map(([cat, count]) => (
+            <div key={cat} className="border border-white/8 rounded px-3 py-2.5 bg-white/[0.02]">
+              <p className="text-white text-xs font-medium">{cat}</p>
+              <p className="text-slate-500 text-[11px] mt-0.5">{count} scheme{count > 1 ? 's' : ''}</p>
+            </div>
+          ))}
         </div>
-        <p className="text-slate-600 text-xs">{tr('footer_built')}</p>
+      </section>
+
+      {/* ── Footer ── */}
+      <footer className="border-t border-white/5 px-6 sm:px-10 py-6">
+        <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <div className="w-5 h-5 rounded bg-blue-600 flex items-center justify-center flex-shrink-0">
+              <svg width="9" height="9" viewBox="0 0 14 14" fill="none">
+                <path d="M7 1L13 4V10L7 13L1 10V4L7 1Z" stroke="white" strokeWidth="1.5" fill="none"/>
+                <circle cx="7" cy="7" r="2" fill="white"/>
+              </svg>
+            </div>
+            <span className="text-slate-500 text-xs">CivicAI — Government Scheme Assistant</span>
+          </div>
+          <div className="flex items-center gap-5 text-xs text-slate-600">
+            <button onClick={onPrivacy} className="hover:text-slate-400 transition-colors cursor-pointer">
+              Privacy Policy
+            </button>
+            <button onClick={onTerms} className="hover:text-slate-400 transition-colors cursor-pointer">
+              Terms of Service
+            </button>
+            <span>Built for citizens of India, 2026</span>
+          </div>
+        </div>
       </footer>
     </div>
   )

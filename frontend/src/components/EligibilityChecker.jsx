@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+﻿import { useState, useEffect } from 'react'
 import {
   Sparkles, ChevronRight, Star, Users, Home, GraduationCap,
   Briefcase, Heart, X, ExternalLink, Phone, CheckCircle,
@@ -32,7 +32,7 @@ const categoryColors = {
   welfare:    { bg: 'bg-teal-500/10',   text: 'text-teal-400',   border: 'border-teal-500/20' },
 }
 
-// ── Scheme Detail Modal ─────────────────────────────────────────────────────
+// â”€â”€ Scheme Detail Modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
   const { tr, lang } = useLang()
   const [guideLoading, setGuideLoading] = useState(false)
@@ -66,7 +66,7 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
-      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto glass rounded-2xl border border-white/10 shadow-2xl fade-in-scale"
+      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto border border-white/10 rounded-lg shadow-2xl fade-in-scale bg-[#0D1117]"
         onClick={e => e.stopPropagation()}>
 
         {/* Header */}
@@ -148,10 +148,10 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
             {(scheme.ready_docs?.length > 0 || scheme.missing_docs?.length > 0) && (
               <div className="mt-2 flex gap-3 text-xs">
                 {scheme.ready_docs?.length > 0 && (
-                  <span className="text-emerald-400">✓ {scheme.ready_docs.length} {tr('modal_ready')}</span>
+                  <span className="text-emerald-400">âœ“ {scheme.ready_docs.length} {tr('modal_ready')}</span>
                 )}
                 {scheme.missing_docs?.length > 0 && (
-                  <span className="text-amber-400">⚠ {scheme.missing_docs.length} {tr('modal_missing')}</span>
+                  <span className="text-amber-400">âš  {scheme.missing_docs.length} {tr('modal_missing')}</span>
                 )}
               </div>
             )}
@@ -175,16 +175,16 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
           </div>
 
           {/* AI Personalised Guide */}
-          <div className="border border-purple-500/20 rounded-2xl overflow-hidden">
-            <div className="bg-gradient-to-r from-purple-500/10 to-blue-500/10 px-4 py-3 flex items-center justify-between">
+          <div className="border border-blue-500/20 rounded-lg overflow-hidden">
+            <div className="bg-blue-500/8 px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Sparkles size={14} className="text-purple-400" />
                 <span className="text-sm font-semibold text-white">AI Personalised Guide</span>
-                <span className="text-xs text-slate-500">— based on your profile & documents</span>
+                <span className="text-xs text-slate-500">â€” based on your profile & documents</span>
               </div>
               {!guide && !guideLoading && (
                 <button onClick={fetchGuide}
-                  className="flex items-center gap-1.5 btn-primary text-white text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                  className="flex items-center gap-1.5 btn-primary text-white text-xs px-3 py-1.5 rounded cursor-pointer">
                   <ArrowRight size={12} /> Generate
                 </button>
               )}
@@ -192,7 +192,7 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
             {guideLoading && (
               <div className="px-4 py-6 flex items-center justify-center gap-2 text-slate-400 text-sm">
                 <Loader2 size={16} className="animate-spin text-purple-400" />
-                Gemini is generating your personalised guide…
+                Gemini is generating your personalised guideâ€¦
               </div>
             )}
             {guideError && (
@@ -230,7 +230,7 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
   )
 }
 
-// ── Main Component ──────────────────────────────────────────────────────────
+// â”€â”€ Main Component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 export default function EligibilityChecker({ user }) {
   const { tr } = useLang()
 
@@ -369,7 +369,7 @@ export default function EligibilityChecker({ user }) {
       </div>
 
       {/* Form */}
-      <div className="glass rounded-2xl p-4 sm:p-6">
+      <div className="border border-white/8 rounded-lg p-4 sm:p-6 bg-white/[0.02]">
         <div className="flex items-center gap-2 mb-4">
           <Sparkles size={15} className="text-purple-400" />
           <span className="text-sm font-medium text-white">{tr('elig_personal')}</span>
@@ -406,7 +406,7 @@ export default function EligibilityChecker({ user }) {
       {result && (
         <div className="space-y-4 fade-in-up">
           {/* Summary banner */}
-          <div className={`rounded-2xl p-4 border ${result.count > 0 ? 'bg-gradient-to-r from-blue-500/15 to-purple-500/10 border-blue-500/20' : 'bg-amber-500/10 border-amber-500/20'}`}>
+          <div className={`rounded-2xl p-4 border ${result.count > 0 ? 'bg-blue-500/10 border-blue-500/20' : 'bg-amber-500/10 border-amber-500/20'}`}>
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 btn-primary rounded-2xl flex items-center justify-center flex-shrink-0">
                 <Star size={18} className="text-white" />
@@ -442,7 +442,7 @@ export default function EligibilityChecker({ user }) {
                 <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Search schemes…"
+                  placeholder="Search schemesâ€¦"
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   className="w-full bg-white/5 border border-white/8 rounded-xl pl-9 pr-4 py-2.5 text-sm text-white placeholder-slate-600 outline-none focus:border-blue-500/50 transition-all"
@@ -492,7 +492,7 @@ export default function EligibilityChecker({ user }) {
                         <p className="text-emerald-400 text-[10px] mt-0.5">
                           <CheckCircle size={9} className="inline mr-0.5" />
                           {scheme.ready_docs.length} {tr('modal_ready')}
-                          {scheme.missing_docs?.length > 0 && <span className="text-amber-400 ml-1.5">· {scheme.missing_docs.length} {tr('modal_missing')}</span>}
+                          {scheme.missing_docs?.length > 0 && <span className="text-amber-400 ml-1.5">Â· {scheme.missing_docs.length} {tr('modal_missing')}</span>}
                         </p>
                       )}
                     </div>
@@ -522,3 +522,4 @@ export default function EligibilityChecker({ user }) {
     </div>
   )
 }
+
