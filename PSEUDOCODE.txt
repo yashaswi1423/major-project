@@ -2,355 +2,314 @@
         CivicAI — AI-Powered Government Services Platform
                         PSEUDOCODE
 ================================================================================
-Tech Stack: React.js (Frontend) | Python Flask (Backend) | SQLite (Database)
-           NLTK NLP Engine | Tailwind CSS | REST API Architecture
+Tech Stack: React 19 + Vite + Tailwind CSS (Frontend) | Python Flask (Backend)
+           SQLite (Database) | OpenRouter LLM + keyword NLP engine (AI)
+           PyPDF2 / Tesseract (document text) | REST API with signed tokens
 ================================================================================
 
-1. DATABASE INITIALIZATION
+1. DATABASE INITIALIZATION  (backend/app.py → init_db, runs on every start)
 ================================================================================
 PROCEDURE InitDatabase():
-    CREATE TABLE users        (id, name, email, password[hashed], phone,
-                               state, category, dob, created_at)
-    CREATE TABLE chat_history (id, user_id, role, message, timestamp)
-    CREATE TABLE documents    (id, user_id, name, filename, size,
-                               status, timestamp)
-    CREATE TABLE eligibility_checks (id, user_id, input, result, timestamp)
+    CREATE TABLE IF NOT EXISTS
+        users              (id, name, email UNIQUE, password[PBKDF2 hash], phone,
+                            state, category, dob, created_at)
+        chat_history       (id, user_id, role, message, timestamp)
+        documents          (id, user_id, name, filename, size, status,
+                            timestamp, extracted_text, password_hash, text_checked)
+        eligibility_checks (id, user_id, input, result, timestamp)
+        saved_schemes      (id, user_id, scheme_name, scheme_data, saved_at)
+        notifications      (id, user_id, type, title, message, read, created_at)
+        password_reset_tokens (id, user_id, email, otp[hash], expires_at,
+                               used, attempts)
+    CREATE INDEX on user_id of each per-user table
+    ADD any missing columns (migrates databases from older versions)
 END PROCEDURE
 
 ================================================================================
 2. AUTHENTICATION MODULE
 ================================================================================
 FUNCTION Register(name, email, password, phone, state, category, dob):
-    IF name OR email OR password is empty → RETURN error
-    IF email already exists in DB       → RETURN error "Account exists"
-    user_id  = generate UUID
-    hashed_pw = PBKDF2_SHA256_hash(password)
-    INSERT user into users table
-    RETURN { success, user_id, name, email }
+    IF name OR email OR password empty  → RETURN 400 error
+    IF email format invalid             → RETURN 400 error
+    IF len(password) < 6                → RETURN 400 error
+    IF email already exists             → RETURN 409 "Account exists"
+    user_id   = UUID()
+    hashed_pw = PBKDF2_SHA256(password, random 16-byte salt)
+    INSERT user
+    token = Sign({ uid: user_id, pv: last chars of hashed_pw })   // expires in 7 days
+    RETURN { success, user profile, token }
 END FUNCTION
 
 FUNCTION Login(email, password):
-    IF email OR password empty → RETURN error
-    user = SELECT * FROM users WHERE email = input_email
-    IF user not found          → RETURN error "No account found"
-    IF hash_mismatch(password) → RETURN error "Incorrect password"
-    RETURN { success, user_id, name, email, phone, state, category, dob }
+    IF 5 failed attempts in last 10 min for (email, IP) → RETURN 429
+    user = SELECT * FROM users WHERE email
+    IF user missing OR hash mismatch → record failure, RETURN 401 "Incorrect email or password"
+    RETURN { success, user profile, token }
 END FUNCTION
 
-FUNCTION UpdateProfile(user_id, name, phone, state, category, dob):
-    IF user not found → RETURN error
-    UPDATE users SET name, phone, state, category, dob WHERE id = user_id
+FUNCTION RequireUser(request):              // used by every user endpoint
+    token = request header "Authorization: Bearer <token>"
+    payload = VerifySignature(token, max_age = 7 days)  ELSE → 401 + X-Auth-Expired
+    user = SELECT * FROM users WHERE id = payload.uid
+    IF user missing OR payload.pv != current password version → 401 (password changed)
+    current_user = user        // the user id is NEVER taken from the request body
+END FUNCTION
+
+FUNCTION UpdateProfile(current_user, name, phone, state, category, dob):
+    IF name empty → RETURN error
+    UPDATE users SET … WHERE id = current_user.id
     RETURN updated profile
-END FUNCTION
+
+FUNCTION ChangePassword(current_user, old_password, new_password):
+    IF old_password wrong → RETURN 401
+    UPDATE password hash   // all older tokens become invalid
+    RETURN { success, new token }
+
+FUNCTION ForgotPassword(email):
+    otp = random 6 digits (secrets module); store HASH of otp, expiry = now + 15 min
+    DEMO MODE (no email service): OTP returned to the UI; otherwise only logged
+FUNCTION ResetPassword(email, otp, new_password):
+    token = unused reset token for email
+    IF expired OR attempts >= 5 → RETURN error
+    IF otp wrong → attempts + 1, RETURN error
+    UPDATE password, mark token used
+
+FUNCTION DeleteAccount(current_user, password):
+    IF password wrong → RETURN 401
+    DELETE uploaded files + all rows of the user in every table
 
 ================================================================================
-3. NLP ENGINE
+3. NLP ENGINE  (backend/nlp_engine.py)
 ================================================================================
-PROCEDURE InitNLP():
-    TRY import NLTK → load PorterStemmer + stopwords
-    CATCH → use simple whitespace split as fallback
+DATA:
+    QUICK_ANSWERS  = ~50 keyword groups → ready answers
+                     (23 schemes, Aadhaar, PAN, Passport, Voter ID, Driving
+                      Licence, Ration Card, certificates, app help, greetings)
+    SYSTEM_PROMPT  = CivicAI role + summary of the 23 schemes + answer rules
+    LANG_HINTS     = "answer entirely in Telugu / Kannada / Hindi"
 
-    INTENT_MAP = {
-        greeting    : [hello, hi, hey, namaste],
-        eligibility : [eligible, qualify, check, am i],
-        documents   : [document, certificate, proof, need],
-        scheme_info : [scheme, yojana, benefit, welfare],
-        application : [apply, process, register, how to],
-        status      : [status, track, progress],
-        contact     : [helpline, number, call]
-    }
+FUNCTION KeywordMatch(message):
+    msg = lowercase, collapse spaces
+    FOR each keyword group:
+        match if keyword == whole message, OR (len > 3 AND keyword appears as a
+        whole word/phrase in msg)      // "done" must not match "abandoned"
+    Topic answers win over small talk (greeting / thanks / "what can you do")
+    RETURN best answer or None
 
-    KNOWLEDGE_BASE = list of { keywords[], response } for:
-        PAN Card, Aadhaar, Driving Licence, Voter ID,
-        Income Certificate, Caste Certificate, Birth Certificate,
-        PM Awas Yojana, PM Mudra, Ayushman Bharat, NSP Scholarship,
-        PM Kisan, Passport, Ration Card, Pension, PM Ujjwala
-END PROCEDURE
+FUNCTION GetResponse(message, lang, doc_text, profile, history):
+    IF message asks about the user's documents → list vault documents with
+        detected PAN number / date of birth / name from extracted text
+    answer = KeywordMatch(message)
+    IF answer AND (lang == English OR answer already in the user's language
+                   OR no API key) → RETURN answer
+    messages = [SYSTEM_PROMPT + language hint + profile + document text]
+               + last 6 chat turns + user message
+    TRY reply = OpenRouter(messages)  // retries on rate limit / timeout
+        RETURN reply
+    CATCH → RETURN keyword answer if any, else a helpful fallback in the user's language
 
-FUNCTION Preprocess(text):
-    lowercase(text) → remove special chars
-    IF NLTK available:
-        tokens = word_tokenize(text)
-        tokens = [stem(t) for t in tokens if t not in stopwords]
-    ELSE:
-        tokens = text.split()
-    RETURN tokens
-
-FUNCTION DetectIntent(text):
-    tokens = Preprocess(text)
-    scores = { intent: 0 for each intent }
-    FOR each token:
-        FOR each intent and keywords:
-            IF token matches keyword → increment score
-    RETURN intent with highest score (or 'default')
-
-FUNCTION GetResponse(message):
-    // Step 1: Check knowledge base (specific scheme/document queries)
-    FOR each entry in KNOWLEDGE_BASE:
-        count = keywords found in message
-        IF count > best_count → best_match = entry.response
-    IF best_match found → RETURN best_match
-
-    // Step 2: Intent-based fallback
-    intent = DetectIntent(message)
-    RETURN INTENT_RESPONSES[intent]
+FUNCTION ApplyGuide(scheme, profile, doc_text, lang)  → LLM: eligibility check,
+        documents have/need, steps, key dates, contact (fallback: generic steps)
 
 ================================================================================
-4. CHAT API  [POST /api/chat]
+4. CHAT API  [POST /api/chat]  (requires login)
 ================================================================================
-FUNCTION ChatAPI(message, user_id):
-    IF message empty → RETURN error
-    response = GetResponse(message)          // call NLP engine
-    INSERT (user_id, 'user', message) into chat_history
-    INSERT (user_id, 'ai',   response) into chat_history
+FUNCTION ChatAPI(current_user, message, lang):
+    IF message empty OR longer than 2000 chars → RETURN error
+    doc_text = extracted text of the user's documents (from DB)
+    history  = last 10 chat rows of the user
+    response = GetResponse(message, lang, doc_text, profile, history)
+    INSERT (user, 'user', message) and (user, 'ai', response) into chat_history
     RETURN { response }
 
 ================================================================================
-5. ELIGIBILITY CHECKER  [POST /api/eligibility]
+5. ELIGIBILITY CHECKER  [POST /api/eligibility]  (requires login)
 ================================================================================
-FUNCTION CheckEligibility(age, income, category, gender, user_id):
-    Normalize: category = title_case(category)  // "general" → "General"
-               gender   = title_case(gender)
-    IF age <= 0 → RETURN error
+FUNCTION CheckEligibility(current_user, age, income, category, gender, state):
+    Validate: 0 < age < 120, income >= 0 (numbers)
+    category = entered category, or profile category if left empty
+    docs     = names of uploaded documents → has_aadhaar, has_income_cert,
+               has_caste_cert, has_bank_passbook, … (whole-word matching)
 
-    schemes = load_schemes_from_json()
-    matched = []
+    FOR each scheme in schemes.json:
+        IF age NOT IN [scheme.min_age, scheme.max_age]        → SKIP
+        IF income > scheme.max_income                          → SKIP
+        IF category NOT IN scheme.categories                   → SKIP
+        IF scheme.gender set AND gender given AND different    → SKIP
+        score = 70 + (1 - income / max_income) * 25 + document bonus
+        ready_docs / missing_docs = required docs the user has / lacks
+        ADD { scheme details, match = min(score, 98), ready_docs, missing_docs }
 
-    FOR each scheme in schemes:
-        IF age NOT IN [scheme.min_age, scheme.max_age]  → SKIP
-        IF income > scheme.max_income                   → SKIP
-        IF category NOT IN scheme.categories            → SKIP
-        IF scheme has gender AND gender != scheme.gender → SKIP
-
-        income_ratio = 1 - (income / scheme.max_income)
-        match_score  = min(70 + income_ratio * 25, 98)
-        ADD scheme + match_score to matched
-    END FOR
-
-    Sort matched by match_score descending
-    Save result to eligibility_checks table
-    RETURN { count, schemes: matched }
+    Sort by match descending
+    Save input + matched count to eligibility_checks
+    RETURN { count, schemes, context: { docs_uploaded } }
 
 ================================================================================
-6. DOCUMENT VAULT
+6. DOCUMENT VAULT  (requires login)
 ================================================================================
-FUNCTION UploadDocument(file, user_id):  [POST /api/documents/upload]
-    IF no file → RETURN error
-    IF extension NOT IN {pdf, jpg, jpeg, png} → RETURN error
-    doc_id   = UUID()
-    filename = secure_filename(doc_id + "_" + original_name)
-    SAVE file to data/uploads/
-    INSERT (doc_id, user_id, name, filename, size, 'pending') into documents
-    RETURN { id, name, size_KB, status: 'pending' }
+FUNCTION UploadDocument(current_user, file, doc_password):
+    IF extension NOT IN {pdf, jpg, jpeg, png} → error
+    IF file signature does not match extension (e.g. %PDF, PNG header) → error
+    IF size > 10 MB → 413
+    SAVE as uploads/<uuid>_<name>
+    text = PyPDF2 (PDF) or Tesseract OCR (image, if installed)
+    INSERT document with extracted_text and HASH of doc_password
 
-FUNCTION GetDocuments(user_id):  [GET /api/documents]
-    RETURN SELECT * FROM documents WHERE user_id ORDER BY timestamp DESC
+FUNCTION UnlockDocument(current_user, doc_id, password):
+    doc must belong to current_user
+    IF doc has password AND password wrong → 401 (5 failures → 10 min lockout)
+    RETURN view_token = Sign({ doc: doc_id })        // valid 10 minutes
 
-FUNCTION DeleteDocument(doc_id):  [DELETE /api/documents/<id>]
-    DELETE physical file from uploads folder
-    DELETE record from documents table
-    RETURN { success }
+FUNCTION ViewDocument(doc_id, view_token):  [GET /api/documents/<id>/view?vt=…]
+    IF view_token invalid / expired / for another doc → 403
+    SEND file (inline, or as download if ?download=1)
 
-================================================================================
-7. DASHBOARD STATS  [GET /api/dashboard/stats]
-================================================================================
-FUNCTION GetStats(user_id):
-    queries_solved     = COUNT chat_history WHERE user_id AND role='user'
-    docs_stored        = COUNT documents WHERE user_id
-    docs_verified      = COUNT documents WHERE user_id AND status='verified'
-    eligibility_checks = COUNT eligibility_checks WHERE user_id
-    schemes_matched    = count from last eligibility check result
-
-    weekly = []
-    FOR i = 6 DOWN TO 0:
-        day   = today - i days
-        count = COUNT chat messages on that day
-        APPEND count to weekly
-    RETURN { queries_solved, docs_stored, docs_verified,
-             schemes_matched, eligibility_checks, weekly }
+FUNCTION DeleteDocument(current_user, doc_id):
+    doc must belong to current_user → delete file + row
 
 ================================================================================
-8. FRONTEND — APPLICATION FLOW  (App.jsx)
+7. DASHBOARD STATS  [GET /api/dashboard/stats]  (requires login)
+================================================================================
+FUNCTION GetStats(current_user):
+    queries_solved, docs_stored, docs_verified, eligibility_checks = COUNTs
+    schemes_matched = count of the latest eligibility check
+    FOR i = 6 DOWN TO 0:  day = today - i → count user messages that day
+    RETURN { …counts, weekly_activity[7], weekly_days[7] }   // last bar = today
+
+================================================================================
+8. SAVED SCHEMES & NOTIFICATIONS  (require login)
+================================================================================
+SaveScheme(scheme) / UnsaveScheme(name) / ListSaved()   → saved_schemes table
+GetNotifications():
+    first visit → insert welcome tips
+    deadline reminders are added during the deadline's month
+    (daily scheduler job at 08:00 + on server start)
+MarkRead(id) / MarkAllRead()   — only the current user's notifications
+
+================================================================================
+9. ADMIN PORTAL  (/admin)
+================================================================================
+AdminLogin(username, password):
+    compare with ADMIN_USERNAME / ADMIN_PASSWORD from .env (5 failures → lockout)
+    RETURN signed admin token (valid 8 hours)
+Admin endpoints (header X-Admin-Token): stats, analytics (7-day registrations
+    and chats, categories, top states), users (view, delete with all data and
+    files), chats, documents (view file, verify), eligibility checks
+
+================================================================================
+10. FRONTEND — APPLICATION FLOW  (App.jsx + api.js)
 ================================================================================
 ON app load:
-    READ 'civicai_user' from localStorage
-    IF found → set user, show main app
-    ELSE     → show Landing page
+    IF path == /admin → Admin portal
+    session = localStorage 'civicai_user' (must contain token)
+    IF session → main app (view from ?view= shortcut, default Dashboard)
+    ELSE       → Landing page
 
-RENDER logic:
-    IF no session AND not entered → SHOW Landing
-    IF entered but not logged in  → SHOW Auth (Login/Register)
-    IF logged in                  → SHOW Sidebar + Active View
+apiFetch(url): adds "Authorization: Bearer <token>" to every API call
+    IF response 401 with X-Auth-Expired → clear session → Sign-in page
 
-    Views: Dashboard | Chat | Documents | Eligibility | Profile
-
-HandleLogin(userData):
-    Save userData to state + localStorage → navigate to Dashboard
-
-HandleLogout():
-    Clear user state + localStorage → return to Landing
+Views: Dashboard | AI Chat | Document Vault | Eligibility | Saved Schemes | Profile
+Language: English / Telugu / Kannada / Hindi (UI text + chat replies + voice)
 
 ================================================================================
-9. AUTH PAGE  (pages/Auth.jsx)
+11. AUTH PAGE  (pages/Auth.jsx)
 ================================================================================
-COMPONENT Auth:
-    Tabs: [Sign In] [Register]
-
-    LOGIN FORM:
-        Email input, Password input (show/hide toggle)
-        ON submit:
-            POST /api/auth/login { email, password }
-            IF success → call onLogin(data)
-            ELSE       → show error message
-
-    REGISTER FORM:
-        Name, Email, Password, Confirm Password
-        Phone (optional), State dropdown (36 Indian states/UTs)
-        Category dropdown (General/OBC/SC/ST), Date of Birth
-        ON submit:
-            Validate: required fields, passwords match, min 6 chars
-            POST /api/auth/register { all fields }
-            IF success → auto-login → call onLogin(data)
-            ELSE       → show error message
+Tabs: [Sign In] [Register] + Forgot password (2 steps: get OTP → reset)
+Register: name, email, password + confirm, phone, state (36 states/UTs),
+          category (General/OBC/SC/ST), date of birth
+          → POST /api/auth/register → returns token → signed in directly
 
 ================================================================================
-10. PROFILE PAGE  (pages/Profile.jsx)
+12. PROFILE PAGE  (pages/Profile.jsx)
 ================================================================================
-COMPONENT Profile(user, onUserUpdate):
-    Display: Avatar (initials + gradient color), Name, Email, Category badge
-    Info rows: Email | Phone | State | Category | Date of Birth
-    Account info: Member since | Account ID
-
-    Edit button → toggle edit mode:
-        Editable fields: Name, Phone, State, Category, DOB
-        Save → PUT /api/auth/profile { user_id, name, phone, state, category, dob }
-               IF success → update state + localStorage
-        Cancel → revert to view mode
+View / edit: name, phone, state, category, date of birth
+Change password (keeps this session with the new token)
+Delete account (password confirmation) → removes all data → Landing page
 
 ================================================================================
-11. SIDEBAR  (components/Sidebar.jsx)
+13. CHAT WINDOW  (components/ChatWindow.jsx)
 ================================================================================
-COMPONENT Sidebar(active, setActive, user, onLogout):
-    Logo: CivicAI branding
-    Nav items: Dashboard | Chat | Documents | Eligibility | Profile
-        Active item highlighted with blue gradient
-        Chat item shows green online dot
-    Bottom:
-        Settings button
-        Sign Out button → calls onLogout()
-        User card: Avatar (initials), real name + email from user prop
+Messages rendered with light markdown (headings, lists, **bold**)
+Voice input (Web Speech API, language-aware) and read-aloud (speech synthesis)
+History button → GET /api/chat/history (last 50 messages)
+Changing the UI language starts a fresh conversation in that language
 
 ================================================================================
-12. CHAT WINDOW  (components/ChatWindow.jsx)
+14. ELIGIBILITY CHECKER / SAVED SCHEMES
 ================================================================================
-COMPONENT ChatWindow:
-    state: messages = [initial greeting], input = '', typing = false
-
-    SendMessage(text):
-        Add user message to list
-        Set typing = true
-        POST /api/chat { message }
-        ON success → add AI response, set typing = false
-        ON error   → add fallback message
-
-    RENDER:
-        Header: Bot avatar, online status, NLP badge
-        Messages: user bubbles (right, blue) | AI bubbles (left, glass)
-        Typing indicator: animated 3 dots
-        Quick suggestions: 4 clickable chips
-        Input bar: text field + send button (Enter key supported)
+Form: Age (auto-filled from date of birth) | Annual income | Category (select)
+      | State | Gender (select)
+Results: count banner, search box, category filter chips, scheme cards with
+         match %, ready/missing documents, bookmark button
+Scheme modal: description, eligibility, documents, how to apply, official
+              portal link, helpline, AI personalised application guide
 
 ================================================================================
-13. ELIGIBILITY CHECKER  (components/EligibilityChecker.jsx)
+15. DOCUMENT VAULT  (components/DocumentVault.jsx)
 ================================================================================
-COMPONENT EligibilityChecker:
-    Form fields: Age | Annual Income | Category | State | Gender | Education
-    Normalize category: "general"→"General", "obc"→"OBC", "sc"→"SC", "st"→"ST"
-
-    ON Check Eligibility click:
-        Validate required fields (age, income, category)
-        POST /api/eligibility { normalized form data }
-        IF success → display result cards
-        IF error   → show error message
-
-    Results display:
-        IF count > 0 → "You qualify for N schemes" (blue card)
-        IF count = 0 → "No schemes matched" with suggestion (amber card)
-        Scheme cards: name | benefit | match% | category icon
+Upload (drag & drop or click, max 10 MB) → set a document password → upload
+Cards: name | size | date | Verified/Pending | Protected badge
+View → password prompt (checked by server) → preview in modal (PDF iframe / image)
+Delete → confirmation → DELETE /api/documents/<id>
 
 ================================================================================
-14. DOCUMENT VAULT  (components/DocumentVault.jsx)
+16. SCHEMES DATA STRUCTURE  (backend/data/schemes.json)
 ================================================================================
-COMPONENT DocumentVault:
-    ON mount: GET /api/documents → populate docs list
-
-    Upload zone (drag-and-drop):
-        ON drag over → highlight border
-        ON drop / click → trigger file input
-        Accepted: .pdf .jpg .jpeg .png
-        POST /api/documents/upload (FormData)
-        ON success → refresh document list
-
-    Stats: Total | Verified | Pending
-
-    Document grid:
-        Each card: file icon | name | size | date | status badge
-        On hover: View + Delete buttons
-        Delete → DELETE /api/documents/{id} → refresh list
+Each scheme: { name, category, benefit, description, min_age, max_age,
+               max_income, categories[], gender, eligibility_criteria[],
+               required_docs[], how_to_apply[], portal, helpline }
+23 schemes: Education (15) | Finance (5) | Employment (3)
 
 ================================================================================
-15. DASHBOARD  (components/Dashboard.jsx)
+17. API ENDPOINTS REFERENCE        (🔒 = needs user token, 🛡 = admin token)
 ================================================================================
-COMPONENT Dashboard:
-    ON mount: GET /api/dashboard/stats
-
-    RENDER:
-        4 stat cards: Queries Solved | Docs Stored | Schemes Matched | Checks Done
-        Weekly bar chart: 7 bars (Mon–Sun), today highlighted
-        IF no activity → getting started guide
-        IF activity    → recent activity summary list
-
-================================================================================
-16. SCHEMES DATA STRUCTURE  (data/schemes.json)
-================================================================================
-Each scheme entry:
-    { name, category, benefit, max_income, min_age, max_age,
-      categories[], gender(optional), description }
-
-24 schemes covering:
-    Housing(2) | Education(4) | Employment(6) | Health(3)
-    Agriculture(2) | Pension(2) | Insurance(2) | Welfare(3)
-
-================================================================================
-17. API ENDPOINTS REFERENCE
-================================================================================
-POST   /api/auth/register          Register new user
-POST   /api/auth/login             Login user
-GET    /api/auth/profile           Get user profile
-PUT    /api/auth/profile           Update user profile
-POST   /api/chat                   Send message → get AI response
-GET    /api/chat/history           Get chat history
-POST   /api/eligibility            Check scheme eligibility
-GET    /api/schemes                Get all/filtered schemes
-GET    /api/documents              Get user documents
-POST   /api/documents/upload       Upload document
-DELETE /api/documents/<id>         Delete document
-GET    /api/dashboard/stats        Get dashboard statistics
-GET    /api/health                 Health check
+POST   /api/auth/register                 Register (returns token)
+POST   /api/auth/login                    Login (returns token)
+GET/PUT /api/auth/profile            🔒   Get / update profile
+POST   /api/auth/change_password     🔒   Change password
+DELETE /api/auth/account             🔒   Delete account and all data
+POST   /api/auth/forgot-password          Generate reset OTP
+POST   /api/auth/reset-password           Reset password with OTP
+POST   /api/chat                     🔒   Send message → AI response
+GET    /api/chat/history             🔒   Last 50 messages
+POST   /api/eligibility              🔒   Check scheme eligibility
+POST   /api/scheme/apply-guide       🔒   Personalised application guide
+POST   /api/scheme/compare                Compare 2–4 schemes
+GET    /api/schemes                       All / filtered schemes
+GET    /api/scheme/details/<name>         One scheme
+GET    /api/documents                🔒   List documents
+POST   /api/documents/upload         🔒   Upload document
+POST   /api/documents/<id>/unlock    🔒   Check password → view link
+GET    /api/documents/<id>/view           View file (signed link)
+DELETE /api/documents/<id>           🔒   Delete document
+GET    /api/dashboard/stats          🔒   Dashboard statistics
+GET/POST /api/saved-schemes          🔒   List / save scheme
+DELETE /api/saved-schemes/<name>     🔒   Remove saved scheme
+GET    /api/notifications            🔒   Notifications
+PUT    /api/notifications/<id>/read  🔒   Mark one read
+PUT    /api/notifications/read-all   🔒   Mark all read
+POST   /api/admin/login                   Admin login
+GET    /api/admin/stats|users|chats|documents|eligibility|analytics   🛡
+GET    /api/admin/documents/<id>/view     🛡   View uploaded file
+PUT    /api/admin/documents/<id>/verify   🛡   Verify document
+DELETE /api/admin/users/<id>              🛡   Delete user + data
+GET    /api/health                        Health check (+ AI configured?)
 
 ================================================================================
 18. COMPLETE SYSTEM FLOW
 ================================================================================
-1. User visits app → check localStorage for session
-2. No session → Landing page → click "Launch App"
-3. Auth page → Register (new) or Login (existing)
-4. On login → save to localStorage → show Dashboard
-5. Chat → user types → NLP engine processes → response displayed + saved to DB
-6. Eligibility → fill form → backend filters 24 schemes → show match results
-7. Documents → upload file → saved to server + DB → listed in vault
-8. Profile → view/edit personal info → saved to users table
-9. Dashboard → fetches real stats from DB → shows charts and counts
-10. Sign Out → clear localStorage → return to Landing
+1. User visits app → session token in localStorage? → Dashboard, else Landing
+2. Landing → "Launch App" → Sign in / Register (token issued)
+3. Chat → message + token → keyword answer or LLM answer (user's language)
+   → saved to chat_history
+4. Eligibility → form → backend filters 23 schemes → ranked matches with
+   ready/missing documents → bookmark / AI application guide
+5. Documents → upload with password → text extracted → used by chat,
+   eligibility and guides; viewing needs the password (checked by server)
+6. Profile → edit details, change password, delete account
+7. Dashboard → real counts + last-7-days activity chart
+8. Admin → signed admin session → analytics, users, chats, verify documents
+9. Sign Out / token expired → session cleared → Landing / Sign-in page
 
 ================================================================================
         END OF PSEUDOCODE  |  CivicAI — Built for Citizens of India

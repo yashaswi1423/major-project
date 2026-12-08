@@ -26,6 +26,7 @@ export function LanguageProvider({ children }) {
   )
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook lives with its provider
 export function useLang() {
   const ctx = useContext(LanguageContext)
   if (!ctx) throw new Error('useLang must be used inside LanguageProvider')

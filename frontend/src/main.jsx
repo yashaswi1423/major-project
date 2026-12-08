@@ -11,3 +11,15 @@ createRoot(document.getElementById('root')).render(
     </LanguageProvider>
   </StrictMode>,
 )
+
+// Service worker (offline support) only for production builds: in development it
+// would serve stale cached files, so remove any worker left from earlier runs.
+if ('serviceWorker' in navigator) {
+  if (import.meta.env.PROD) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(err => console.warn('[CivicAI] SW registration failed:', err))
+    })
+  } else {
+    navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister()))
+  }
+}

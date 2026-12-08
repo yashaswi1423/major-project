@@ -4,8 +4,22 @@ import {
   PenSquare, Volume2, VolumeX, Mic, MicOff, Copy, Check
 } from 'lucide-react'
 import { useLang } from '../i18n/LanguageContext'
+import { apiFetch, apiJson } from '../api'
+import MessageText from './MessageText'
 
 const LANG_CODES = { en: 'en-IN', te: 'te-IN', kn: 'kn-IN', hi: 'hi-IN' }
+
+// Script detection — detects language from text content (like Gemini Live)
+function detectScriptLang(text) {
+  const teluguChars  = (text.match(/[\u0C00-\u0C7F]/g) || []).length
+  const kannadaChars = (text.match(/[\u0C80-\u0CFF]/g) || []).length
+  const hindiChars   = (text.match(/[\u0900-\u097F]/g) || []).length
+  const total = text.length || 1
+  if (teluguChars  / total > 0.15) return 'te-IN'
+  if (kannadaChars / total > 0.15) return 'kn-IN'
+  if (hindiChars   / total > 0.15) return 'hi-IN'
+  return 'en-IN'
+}
 
 // Voice error messages
 const VOICE_ERRORS = {
@@ -26,16 +40,10 @@ function useVoice(lang) {
   const recRef    = useRef(null)
   const supported = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window
 
-  // Clean up on unmount
   useEffect(() => () => {
     recRef.current?.stop()
     window.speechSynthesis?.cancel()
   }, [])
-
-  // Stop when language changes
-  useEffect(() => {
-    if (listening) { recRef.current?.stop(); setListening(false); setInterimTxt('') }
-  }, [lang])
 
   function startSTT(onFinal) {
     if (!supported) return
@@ -44,9 +52,11 @@ function useVoice(lang) {
     setVoiceErr('')
     const SR  = window.SpeechRecognition || window.webkitSpeechRecognition
     const rec = new SR()
+    // Use selected UI language for STT — matches Gemini Live behaviour
     rec.lang            = LANG_CODES[lang] || 'en-IN'
     rec.interimResults  = true
     rec.maxAlternatives = 1
+    rec.continuous      = false
 
     rec.onresult = (e) => {
       let interim = '', final = ''
@@ -61,8 +71,7 @@ function useVoice(lang) {
     rec.onerror = (e) => {
       const msg = VOICE_ERRORS[e.error] ?? VOICE_ERRORS.default
       if (msg) setVoiceErr(msg)
-      setListening(false)
-      setInterimTxt('')
+      setListening(false); setInterimTxt('')
     }
 
     rec.onend = () => { setListening(false); setInterimTxt('') }
@@ -76,16 +85,37 @@ function useVoice(lang) {
   function speak(text) {
     if (!ttsOn || !window.speechSynthesis) return
     window.speechSynthesis.cancel()
+
+    // Auto-detect language from the text itself — like Gemini Live natively follows language
+    const detectedLang = detectScriptLang(text)
+
+    // Clean text: remove URLs, markdown, symbols that break TTS
+    const cleanText = text
+      .replace(/https?:\/\/[^\s]+/g, '')
+      .replace(/[*#`_~[\]]/g, '')
+      .replace(/📞|🌐|✓|✗|→|•|·|—|★|✔/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+      .slice(0, 700)
+
+    if (!cleanText) return
+
     const doSpeak = () => {
-      const u      = new SpeechSynthesisUtterance(text.slice(0, 800))
-      u.lang       = LANG_CODES[lang] || 'en-IN'
-      u.rate       = 0.92
-      u.pitch      = 1.0
+      const u    = new SpeechSynthesisUtterance(cleanText)
+      u.lang     = detectedLang
+      u.rate     = 0.88
+      u.pitch    = 1.05
+      u.volume   = 1.0
+
       const voices = window.speechSynthesis.getVoices()
-      const code   = LANG_CODES[lang] || 'en-IN'
-      const voice  = voices.find(v => v.lang === code)
-                  || voices.find(v => v.lang.startsWith(code.split('-')[0]))
-                  || voices.find(v => v.lang.startsWith('en'))
+      const voice  =
+        voices.find(v => v.lang === detectedLang && v.localService) ||
+        voices.find(v => v.lang === detectedLang) ||
+        voices.find(v => v.lang.startsWith(detectedLang.split('-')[0]) && v.localService) ||
+        voices.find(v => v.lang.startsWith(detectedLang.split('-')[0])) ||
+        voices.find(v => v.lang.startsWith('en') && v.default) ||
+        voices[0]
+
       if (voice) u.voice = voice
       u.onstart = () => setSpeaking(true)
       u.onend   = () => setSpeaking(false)
@@ -93,11 +123,13 @@ function useVoice(lang) {
       window.speechSynthesis.speak(u)
     }
 
-    // Handle getVoices() race condition — voices may not be loaded yet
     if (window.speechSynthesis.getVoices().length > 0) {
       doSpeak()
     } else {
-      window.speechSynthesis.onvoiceschanged = () => { doSpeak(); window.speechSynthesis.onvoiceschanged = null }
+      window.speechSynthesis.onvoiceschanged = () => {
+        doSpeak()
+        window.speechSynthesis.onvoiceschanged = null
+      }
     }
   }
 
@@ -106,35 +138,13 @@ function useVoice(lang) {
   return { listening, speaking, ttsOn, setTtsOn, interimTxt, voiceErr, setVoiceErr, supported, startSTT, stopSTT, speak, stopSpeaking }
 }
 
-// Renders AI response text with basic markdown-like formatting
-function MessageText({ text }) {
-  return (
-    <div className="space-y-1">
-      {text.split('\n').map((line, i) => {
-        if (line.startsWith('## ')) return <p key={i} className="font-semibold text-white text-sm mt-1">{line.slice(3)}</p>
-        if (line.startsWith('# '))  return <p key={i} className="font-bold text-white mt-1">{line.slice(2)}</p>
-        if (/^\d+\.\s/.test(line)) return (
-          <div key={i} className="flex items-start gap-2">
-            <span className="w-4 h-4 rounded bg-blue-500/20 text-blue-300 text-[10px] flex items-center justify-center flex-shrink-0 mt-0.5 font-semibold">
-              {line.match(/^(\d+)/)[1]}
-            </span>
-            <span>{line.replace(/^\d+\.\s/, '')}</span>
-          </div>
-        )
-        if (line.startsWith('\u2022 ') || line.startsWith('- ') || line.startsWith('* ')) return (
-          <div key={i} className="flex items-start gap-2">
-            <span className="w-1 h-1 rounded-full bg-blue-400 flex-shrink-0 mt-2" />
-            <span>{line.slice(2)}</span>
-          </div>
-        )
-        if (line === '') return <div key={i} className="h-1" />
-        return <p key={i}>{line}</p>
-      })}
-    </div>
-  )
+// Remount the chat when the UI language changes: fresh greeting, voice reset
+export default function ChatWindow(props) {
+  const { lang } = useLang()
+  return <ChatPanel key={lang} {...props} />
 }
 
-export default function ChatWindow({ user }) {
+function ChatPanel({ user, setActive }) {
   const { tr, lang } = useLang()
   const voice        = useVoice(lang)
 
@@ -144,7 +154,7 @@ export default function ChatWindow({ user }) {
     tr('chat_suggestion3'),
     tr('chat_suggestion4'),
     'What documents do I need for PM Mudra Yojana?',
-    'How to get an Ayushman Bharat card?',
+    'How do I apply for a passport?',
   ]
 
   const makeGreeting = () => ({
@@ -162,18 +172,12 @@ export default function ChatWindow({ user }) {
   const [showSuggestions, setShowSugg]   = useState(true)
   const [copiedId,        setCopiedId]   = useState(null)
   const bottomRef  = useRef(null)
+  const msgCounter = useRef(0)
+  const newId      = () => `msg_${++msgCounter.current}`
   const inputRef   = useRef(null)
-
-  // Reset on language change
-  useEffect(() => { setMessages([makeGreeting()]) }, [lang])
 
   // Auto-scroll
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, typing])
-
-  // Hide suggestions after first user message
-  useEffect(() => {
-    if (messages.some(m => m.role === 'user')) setShowSugg(false)
-  }, [messages])
 
   function handleNewChat() {
     setMessages([makeGreeting()])
@@ -187,8 +191,7 @@ export default function ChatWindow({ user }) {
   const loadHistory = useCallback(async () => {
     setHistLoad(true)
     try {
-      const uid  = user?.user_id || 'default_user'
-      const res  = await fetch(`/api/chat/history?user_id=${uid}`)
+      const res  = await apiFetch('/api/chat/history')
       const data = await res.json()
       if (Array.isArray(data) && data.length > 0) {
         const mapped = data.map((m, i) => ({
@@ -204,7 +207,7 @@ export default function ChatWindow({ user }) {
       }
     } catch { /* ignore */ }
     setHistLoad(false)
-  }, [user, lang])
+  }, [user?.user_id, lang])  // eslint-disable-line react-hooks/exhaustive-deps
 
   function copyMessage(id, text) {
     navigator.clipboard.writeText(text).then(() => {
@@ -220,7 +223,7 @@ export default function ChatWindow({ user }) {
     setShowSugg(false)
     voice.setVoiceErr('')
     const userMsg = {
-      id:   Date.now(),
+      id:   newId(),
       role: 'user',
       text: msg,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -229,16 +232,12 @@ export default function ChatWindow({ user }) {
     setTyping(true)
 
     try {
-      const res  = await fetch('/api/chat', {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ message: msg, lang, user_id: user?.user_id || 'default_user' }),
-      })
+      const res  = await apiJson('/api/chat', 'POST', { message: msg, lang })
       const data = await res.json()
       setTyping(false)
-      const aiText = data.response || tr('error_general')
+      const aiText = data.response || data.error || tr('error_general')
       const aiMsg  = {
-        id:   Date.now() + 1,
+        id:   newId(),
         role: 'ai',
         text: aiText,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -248,7 +247,7 @@ export default function ChatWindow({ user }) {
     } catch {
       setTyping(false)
       setMessages(prev => [...prev, {
-        id:   Date.now() + 1,
+        id:   newId(),
         role: 'ai',
         text: 'Could not reach the server. Check your connection and try again.',
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -481,7 +480,9 @@ export default function ChatWindow({ user }) {
             : 'border-white/8 focus-within:border-blue-500/40 focus-within:bg-blue-500/3'}`}>
 
           <button
-            aria-label="Attach file"
+            aria-label="Upload document"
+            onClick={() => setActive && setActive('documents')}
+            title="Upload a document to Document Vault"
             className="text-slate-500 hover:text-blue-400 transition-colors cursor-pointer flex-shrink-0"
           >
             <Paperclip size={16} />

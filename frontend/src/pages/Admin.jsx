@@ -1,11 +1,11 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, Fragment } from "react"
 import {
   Users, MessageSquare, FileText, CheckCircle, LogOut,
   Trash2, Shield, RefreshCw, Eye, EyeOff, Zap,
   BarChart2, Search, ChevronDown, ChevronUp, X
 } from "lucide-react"
 
-const API = "http://localhost:5000"
+const API = ""  // Use Vite proxy — relative paths work in both dev and prod
 
 const TABS = [
   { id: "overview",   label: "Overview",   icon: BarChart2 },
@@ -58,7 +58,7 @@ function OverviewTab({ stats, setTab, token }) {
 
   useEffect(() => {
     fetch(`${API}/api/admin/analytics`, { headers: { "X-Admin-Token": token } })
-      .then(r => r.json())
+      .then(r => r.ok ? r.json() : null)
       .then(d => { setAnalytics(d); setLoadingAnalytics(false) })
       .catch(() => setLoadingAnalytics(false))
   }, [token])
@@ -124,7 +124,7 @@ function OverviewTab({ stats, setTab, token }) {
             <div className="space-y-2">
               {Object.entries(analytics.category_distribution || {}).map(([cat, count]) => {
                 const total = Object.values(analytics.category_distribution).reduce((a,b)=>a+b, 0)
-                const pct = Math.round((count / total) * 100)
+                const pct = total ? Math.round((count / total) * 100) : 0
                 return (
                   <div key={cat}>
                     <div className="flex items-center justify-between text-xs mb-1">
@@ -260,75 +260,77 @@ export default function Admin() {
   const [loading, setLoading]   = useState(false)
   const [expandedUser, setExpandedUser] = useState(null)
 
-  const headers = { "X-Admin-Token": token }
+  const [error, setError]       = useState("")
 
-  const fetchStats = useCallback(async () => {
-    const r = await fetch(`${API}/api/admin/stats`, { headers })
-    setStats(await r.json())
-  }, [token])
+  const handleLogout = useCallback(() => {
+    setToken("")
+    sessionStorage.removeItem("admin_token")
+  }, [])
 
-  const fetchUsers = useCallback(async () => {
-    setLoading(true)
-    const r = await fetch(`${API}/api/admin/users`, { headers })
-    setUsers(await r.json())
-    setLoading(false)
-  }, [token])
+  // Admin API call: expired/invalid token -> back to the login screen
+  const adminFetch = useCallback(async (path, options = {}) => {
+    const r = await fetch(`${API}${path}`, { ...options, headers: { "X-Admin-Token": token } })
+    if (r.status === 401) { handleLogout(); throw new Error("Session expired") }
+    if (!r.ok) throw new Error(`Request failed (${r.status})`)
+    return r.json()
+  }, [token, handleLogout])
 
-  const fetchChats = useCallback(async (uid = "") => {
-    setLoading(true)
-    const url = uid ? `${API}/api/admin/chats?user_id=${uid}` : `${API}/api/admin/chats`
-    const r = await fetch(url, { headers })
-    setChats(await r.json())
-    setLoading(false)
-  }, [token])
+  // Loads one list into state with loading + error handling
+  const load = useCallback(async (path, setter) => {
+    setLoading(true); setError("")
+    try { setter(await adminFetch(path)) }
+    catch (e) { if (e.message !== "Session expired") setError("Could not load data from the backend.") }
+    finally { setLoading(false) }
+  }, [adminFetch])
 
-  const fetchDocs = useCallback(async () => {
-    setLoading(true)
-    const r = await fetch(`${API}/api/admin/documents`, { headers })
-    setDocs(await r.json())
-    setLoading(false)
-  }, [token])
+  const fetchStats = useCallback(() => adminFetch("/api/admin/stats").then(setStats).catch(() => {}), [adminFetch])
+  const fetchUsers = useCallback(() => load("/api/admin/users", setUsers), [load])
+  const fetchChats = useCallback((uid = "") =>
+    load(uid ? `/api/admin/chats?user_id=${encodeURIComponent(uid)}` : "/api/admin/chats", setChats), [load])
+  const fetchDocs  = useCallback(() => load("/api/admin/documents", setDocs), [load])
+  const fetchElig  = useCallback(() => load("/api/admin/eligibility", setElig), [load])
 
-  const fetchElig = useCallback(async () => {
-    setLoading(true)
-    const r = await fetch(`${API}/api/admin/eligibility`, { headers })
-    setElig(await r.json())
-    setLoading(false)
-  }, [token])
+  const refreshTab = useCallback((which) => {
+    if (which === "users")       return fetchUsers()
+    if (which === "chats")       return fetchChats()
+    if (which === "documents")   return fetchDocs()
+    if (which === "eligibility") return fetchElig()
+  }, [fetchUsers, fetchChats, fetchDocs, fetchElig])
 
+  // load the overview numbers once logged in (async fetch, not a synchronous state update)
   useEffect(() => {
-    if (!token) return
-    fetchStats()
-  }, [token])
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (token) fetchStats()
+  }, [token, fetchStats])
 
-  useEffect(() => {
-    if (!token) return
-    if (tab === "users")       fetchUsers()
-    if (tab === "chats")       fetchChats()
-    if (tab === "documents")   fetchDocs()
-    if (tab === "eligibility") fetchElig()
-  }, [tab, token])
+  function changeTab(id) {
+    setTab(id)
+    setSearch("")
+    if (token) refreshTab(id)
+  }
 
   function handleLogin(t) {
     setToken(t)
     sessionStorage.setItem("admin_token", t)
   }
 
-  function handleLogout() {
-    setToken("")
-    sessionStorage.removeItem("admin_token")
-  }
-
   async function deleteUser(id) {
-    if (!confirm("Delete this user and all their data?")) return
-    await fetch(`${API}/api/admin/users/${id}`, { method: "DELETE", headers })
+    if (!confirm("Delete this user and all their data (including uploaded files)?")) return
+    try { await adminFetch(`/api/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }) }
+    catch { setError("Could not delete the user.") }
     fetchUsers()
     fetchStats()
   }
 
   async function verifyDoc(id) {
-    await fetch(`${API}/api/admin/documents/${id}/verify`, { method: "PUT", headers })
+    try { await adminFetch(`/api/admin/documents/${encodeURIComponent(id)}/verify`, { method: "PUT" }) }
+    catch { setError("Could not verify the document.") }
     fetchDocs()
+  }
+
+  function viewDoc(id) {
+    window.open(`${API}/api/admin/documents/${encodeURIComponent(id)}/view?token=${encodeURIComponent(token)}`,
+                "_blank", "noopener")
   }
 
   if (!token) return <AdminLogin onLogin={handleLogin} />
@@ -361,7 +363,7 @@ export default function Admin() {
         </div>
         <nav className="flex-1 p-3 space-y-1">
           {TABS.map(({ id, label, icon: Icon }) => (
-            <button key={id} onClick={() => setTab(id)}
+            <button key={id} onClick={() => changeTab(id)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-all cursor-pointer
                 ${tab === id ? "active-nav text-blue-300 font-medium" : "text-slate-400 hover:text-slate-200 hover:bg-white/5"}`}>
               <Icon size={15} /> {label}
@@ -385,17 +387,21 @@ export default function Admin() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-xl font-bold text-white capitalize">{tab === "overview" ? "Dashboard Overview" : tab}</h1>
-            <p className="text-xs text-slate-500 mt-0.5">CivicAI Admin Portal · Supabase Database</p>
+            <p className="text-xs text-slate-500 mt-0.5">CivicAI Admin Portal · SQLite Database</p>
           </div>
-          <button onClick={() => { fetchStats(); if (tab !== "overview") setTab(t => t) }}
+          <button onClick={() => { fetchStats(); refreshTab(tab) }}
             className="flex items-center gap-2 glass px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-white transition-all cursor-pointer">
             <RefreshCw size={13} /> Refresh
           </button>
         </div>
 
+        {error && (
+          <div className="bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 text-red-400 text-xs">{error}</div>
+        )}
+
         {/* ── OVERVIEW ── */}
         {tab === "overview" && (
-          <OverviewTab stats={stats} setTab={setTab} token={token} />
+          <OverviewTab stats={stats} setTab={changeTab} token={token} />
         )}
 
         {/* ── USERS ── */}
@@ -430,8 +436,8 @@ export default function Admin() {
                   ) : filteredUsers.length === 0 ? (
                     <tr><td colSpan={6} className="text-center py-8 text-slate-500">No users found</td></tr>
                   ) : filteredUsers.map(u => (
-                    <>
-                      <tr key={u.id} className="border-b border-white/5 hover:bg-white/3 transition-all">
+                    <Fragment key={u.id}>
+                      <tr className="border-b border-white/5 hover:bg-white/3 transition-all">
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
                             <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center flex-shrink-0">
@@ -452,7 +458,7 @@ export default function Admin() {
                               className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer flex items-center gap-1">
                               {expandedUser === u.id ? <ChevronUp size={12} /> : <ChevronDown size={12} />} View
                             </button>
-                            <button onClick={() => fetchChats(u.id).then(() => setTab("chats"))}
+                            <button onClick={() => { setTab("chats"); fetchChats(u.id) }}
                               className="text-xs text-purple-400 hover:text-purple-300 cursor-pointer">
                               Chats
                             </button>
@@ -464,7 +470,7 @@ export default function Admin() {
                         </td>
                       </tr>
                       {expandedUser === u.id && (
-                        <tr key={`${u.id}-detail`} className="bg-white/2 border-b border-white/5">
+                        <tr className="bg-white/2 border-b border-white/5">
                           <td colSpan={6} className="px-6 py-4">
                             <div className="grid grid-cols-4 gap-4 text-xs">
                               {[['User ID', u.id],['Phone', u.phone || '—'],['DOB', u.dob || '—'],['Email', u.email]].map(([k,v]) => (
@@ -477,7 +483,7 @@ export default function Admin() {
                           </td>
                         </tr>
                       )}
-                    </>
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
@@ -568,12 +574,18 @@ export default function Admin() {
                       </td>
                       <td className="px-4 py-3 text-slate-500 text-xs">{d.timestamp?.split(" ")[0]}</td>
                       <td className="px-4 py-3">
-                        {d.status !== 'verified' && (
-                          <button onClick={() => verifyDoc(d.id)}
-                            className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer">
-                            <CheckCircle size={12} /> Verify
+                        <div className="flex items-center gap-3">
+                          <button onClick={() => viewDoc(d.id)}
+                            className="text-xs text-blue-400 hover:text-blue-300 flex items-center gap-1 cursor-pointer">
+                            <Eye size={12} /> View
                           </button>
-                        )}
+                          {d.status !== 'verified' && (
+                            <button onClick={() => verifyDoc(d.id)}
+                              className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer">
+                              <CheckCircle size={12} /> Verify
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

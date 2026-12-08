@@ -1,36 +1,15 @@
 import { useState, useEffect } from 'react'
 import {
-  Bookmark, BookmarkX, ExternalLink, Phone, Users, Home,
-  GraduationCap, Briefcase, Heart, Wheat, Shield, IndianRupee,
-  ChevronRight, X, CheckCircle, AlertCircle, FileText,
-  ListChecks, BookOpen, Loader2, ArrowRight
+  Bookmark, BookmarkX, ExternalLink, Phone, Users, ChevronRight, X,
+  CheckCircle, AlertCircle, FileText, ListChecks, BookOpen, Loader2,
+  ArrowRight
 } from 'lucide-react'
 import { useLang } from '../i18n/LanguageContext'
+import { apiFetch, apiJson } from '../api'
+import MessageText from './MessageText'
+import { schemeIcons, categoryColors } from './schemeStyles'
 
-const schemeIcons = {
-  housing:     Home,
-  education:   GraduationCap,
-  employment:  Briefcase,
-  health:      Heart,
-  agriculture: Wheat,
-  pension:     Users,
-  insurance:   Shield,
-  welfare:     IndianRupee,
-}
-
-// Category accent colours — education uses teal not purple
-const categoryColors = {
-  housing:     { bg: 'bg-blue-500/10',    text: 'text-blue-400',    border: 'border-blue-500/20'    },
-  education:   { bg: 'bg-teal-500/10',    text: 'text-teal-400',    border: 'border-teal-500/20'    },
-  employment:  { bg: 'bg-amber-500/10',   text: 'text-amber-400',   border: 'border-amber-500/20'   },
-  health:      { bg: 'bg-rose-500/10',    text: 'text-rose-400',    border: 'border-rose-500/20'    },
-  agriculture: { bg: 'bg-green-500/10',   text: 'text-green-400',   border: 'border-green-500/20'   },
-  pension:     { bg: 'bg-cyan-500/10',    text: 'text-cyan-400',    border: 'border-cyan-500/20'    },
-  insurance:   { bg: 'bg-slate-500/10',   text: 'text-slate-400',   border: 'border-slate-500/20'   },
-  welfare:     { bg: 'bg-emerald-500/10', text: 'text-emerald-400', border: 'border-emerald-500/20' },
-}
-
-function SchemeDetailModal({ scheme, onClose, user }) {
+function SchemeDetailModal({ scheme, onClose }) {
   const { tr, lang } = useLang()
   const [guideLoading, setGuideLoading] = useState(false)
   const [guide,        setGuide]        = useState('')
@@ -45,14 +24,10 @@ function SchemeDetailModal({ scheme, onClose, user }) {
     setGuideError('')
     setGuide('')
     try {
-      const res  = await fetch('/api/scheme/apply-guide', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scheme_name: scheme.name, user_id: user?.user_id || 'default_user', lang }),
-      })
+      const res  = await apiJson('/api/scheme/apply-guide', 'POST', { scheme_name: scheme.name, lang })
       const data = await res.json()
       if (data.guide) setGuide(data.guide)
-      else setGuideError('Could not generate guide. Try again.')
+      else setGuideError(data.error || 'Could not generate guide. Try again.')
     } catch {
       setGuideError('Could not connect to backend.')
     }
@@ -139,9 +114,11 @@ function SchemeDetailModal({ scheme, onClose, user }) {
 
           {/* AI guide section — blue only, no purple */}
           <div className="border border-blue-500/20 rounded-lg overflow-hidden">
-            <div className="bg-blue-500/8 px-4 py-3 flex items-center justify-between">
-              <span className="text-sm font-medium text-white">AI Application Guide</span>
-              <span className="text-xs text-slate-500">Based on your profile and documents</span>
+            <div className="bg-blue-500/8 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-sm font-medium text-white block">AI Application Guide</span>
+                <span className="text-xs text-slate-500">Based on your profile and documents</span>
+              </div>
               {!guide && !guideLoading && (
                 <button
                   onClick={fetchGuide}
@@ -161,7 +138,7 @@ function SchemeDetailModal({ scheme, onClose, user }) {
               <div className="px-4 py-3 text-xs text-red-400 bg-red-500/10">{guideError}</div>
             )}
             {guide && (
-              <div className="px-4 py-4 text-slate-300 text-xs leading-relaxed whitespace-pre-wrap">{guide}</div>
+              <div className="px-4 py-4 text-slate-300 text-xs leading-relaxed"><MessageText text={guide} /></div>
             )}
           </div>
 
@@ -194,32 +171,39 @@ export default function SavedSchemes({ user }) {
   const [saved,    setSaved]    = useState([])
   const [loading,  setLoading]  = useState(true)
   const [selected, setSelected] = useState(null)
-
-  const uid = user?.user_id || 'default_user'
+  const [error,    setError]    = useState('')
 
   useEffect(() => {
-    setLoading(true)
-    fetch(`/api/saved-schemes?user_id=${uid}`)
+    apiFetch('/api/saved-schemes')
       .then(r => r.json())
       .then(data => { if (Array.isArray(data)) setSaved(data) })
-      .catch(() => {})
+      .catch(() => setError('Could not load saved schemes. Is the backend running?'))
       .finally(() => setLoading(false))
-  }, [])
+  }, [user?.user_id])
 
   const handleUnsave = async (schemeName, e) => {
     e.stopPropagation()
-    await fetch(`/api/saved-schemes/${encodeURIComponent(schemeName)}?user_id=${uid}`, { method: 'DELETE' })
-    setSaved(prev => prev.filter(s => s.scheme_name !== schemeName))
+    try {
+      const res = await apiFetch(`/api/saved-schemes/${encodeURIComponent(schemeName)}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error()
+      setSaved(prev => prev.filter(s => s.scheme_name !== schemeName))
+    } catch {
+      setError('Could not remove the bookmark. Try again.')
+    }
   }
 
   return (
     <div className="p-4 sm:p-6 space-y-5">
-      {selected && <SchemeDetailModal scheme={selected} onClose={() => setSelected(null)} user={user} />}
+      {selected && <SchemeDetailModal scheme={selected} onClose={() => setSelected(null)} />}
 
       <div>
         <h1 className="text-lg sm:text-xl font-semibold text-white">Saved Schemes</h1>
         <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Schemes you bookmarked from the Eligibility Checker</p>
       </div>
+
+      {error && (
+        <div className="bg-red-500/10 border border-red-500/20 rounded px-4 py-3 text-red-400 text-xs">{error}</div>
+      )}
 
       {loading ? (
         <div className="space-y-3">
@@ -244,7 +228,7 @@ export default function SavedSchemes({ user }) {
             const colors = categoryColors[scheme.category] || categoryColors.welfare
             return (
               <div
-                key={i}
+                key={s.id || i}
                 onClick={() => setSelected(scheme)}
                 className="border border-white/8 rounded-lg p-3 sm:p-4 card-hover scheme-card flex items-center gap-3 cursor-pointer group bg-white/[0.02] fade-in-up"
                 style={{ animationDelay: `${i * 0.04}s` }}

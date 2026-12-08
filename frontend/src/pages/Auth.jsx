@@ -1,8 +1,7 @@
 ﻿import { useState } from "react"
 import {
-  Mail, Lock, User, Phone, MapPin, Eye, EyeOff,
-  Zap, ArrowRight, UserPlus, KeyRound, ShieldCheck,
-  RefreshCw, CheckCircle2
+  Mail, Lock, User, Phone, MapPin, Eye, EyeOff, ArrowRight, UserPlus, KeyRound,
+  ShieldCheck, RefreshCw, CheckCircle2
 } from "lucide-react"
 import { useLang } from "../i18n/LanguageContext"
 import LanguageDropdown from "../components/LanguageDropdown"
@@ -18,6 +17,16 @@ const INDIAN_STATES = [
 ]
 
 const CATEGORIES = ["General", "OBC", "SC", "ST"]
+
+function LoadingDots() {
+  return (
+    <span className="flex gap-1 justify-center">
+      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
+      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
+      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
+    </span>
+  )
+}
 
 function InputField({ icon: Icon, type = "text", placeholder, value, onChange, rightElement }) {
   return (
@@ -37,7 +46,7 @@ function InputField({ icon: Icon, type = "text", placeholder, value, onChange, r
   )
 }
 
-// â”€â”€ Forgot Password Flow (2-step: request OTP â†’ reset) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Forgot Password Flow (2-step: request OTP → reset) ───────────────────────
 function ForgotPassword({ onBack }) {
   const [step, setStep]           = useState(1)   // 1 = enter email, 2 = enter OTP + new pw
   const [email, setEmail]         = useState('')
@@ -50,14 +59,6 @@ function ForgotPassword({ onBack }) {
   const [loading, setLoading]     = useState(false)
   const [error, setError]         = useState('')
   const [success, setSuccess]     = useState(false)
-
-  const LoadingDots = () => (
-    <span className="flex gap-1 justify-center">
-      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
-      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
-      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
-    </span>
-  )
 
   async function handleRequestOTP(e) {
     e.preventDefault()
@@ -109,7 +110,7 @@ function ForgotPassword({ onBack }) {
     setLoading(false)
   }
 
-  // â”€â”€ Success screen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Success screen ───────────────────────────────────────────────────────
   if (success) {
     return (
       <div className="space-y-5 text-center">
@@ -128,7 +129,7 @@ function ForgotPassword({ onBack }) {
     )
   }
 
-  // â”€â”€ Step 1: Enter email â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Step 1: Enter email ──────────────────────────────────────────────────
   if (step === 1) {
     return (
       <form onSubmit={handleRequestOTP} className="space-y-4">
@@ -163,7 +164,7 @@ function ForgotPassword({ onBack }) {
     )
   }
 
-  // â”€â”€ Step 2: Enter OTP + new password â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Step 2: Enter OTP + new password ─────────────────────────────────────
   return (
     <form onSubmit={handleResetPassword} className="space-y-4">
       <div>
@@ -173,7 +174,7 @@ function ForgotPassword({ onBack }) {
         <p className="text-xs text-slate-500">Enter the OTP and your new password.</p>
       </div>
 
-      {/* Demo OTP display â€” in production this would be sent via email */}
+      {/* Demo OTP display — in production this would be sent via email */}
       {otpDisplay && (
         <div className="bg-amber-500/10 border border-amber-500/25 rounded px-4 py-3">
           <div className="flex items-center gap-2 mb-1">
@@ -305,35 +306,19 @@ export default function Auth({ onLogin, onPrivacy, onTerms }) {
         body: JSON.stringify({ name: regName, email: regEmail, password: regPassword, phone: regPhone, state: regState, category: regCategory, dob: regDob })
       })
       const data = await res.json()
-      if (data.success) {
-        const loginRes = await fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: regEmail, password: regPassword })
-        })
-        const loginData = await loginRes.json()
-        if (loginData.success) { onLogin(loginData) }
-        else { setTab("login") }
-      } else { setRegError(data.error || tr('error_general')) }
+      if (data.success && data.token) { onLogin(data) }   // register signs the user in
+      else { setRegError(data.error || tr('error_general')) }
     } catch {
       setRegError(tr('auth_connecting'))
     } finally { setRegLoading(false) }
   }
-
-  const LoadingDots = () => (
-    <span className="flex gap-1">
-      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
-      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
-      <span className="typing-dot w-1.5 h-1.5 rounded-full bg-white inline-block" />
-    </span>
-  )
 
   return (
     <div className="min-h-screen bg-[#0B0F14] grid-bg flex items-center justify-center p-4">
       <div className="fixed bottom-1/4 right-1/4 w-80 h-80 orb opacity-20 pointer-events-none"
         style={{ background: "radial-gradient(circle, rgba(159,122,234,0.3) 0%, rgba(99,179,237,0.2) 40%, transparent 70%)" }} />
 
-      {/* Language switcher â€” top right */}
+      {/* Language switcher — top right */}
       <div className="fixed top-4 right-4 z-50">
         <LanguageDropdown />
       </div>

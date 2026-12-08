@@ -1,12 +1,21 @@
 ﻿node_modules/
 __pycache__/
-*.db
-backend/data/uploads/
-backend/data/civicai.db
-frontend/dist/
-.env
 *.pyc
+
+# secrets
+.env
+.secret_key
+
+# local data (database, user uploads)
+*.db
+*.db-shm
+*.db-wal
+backend/data/uploads/
+
+# build output
+frontend/dist/
+
+# OneDrive online-only files that can't be read on this machine
 README.md
 frontend/package-lock.json
-frontend/public/
 frontend/src/assets/

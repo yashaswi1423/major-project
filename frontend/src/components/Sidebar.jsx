@@ -1,6 +1,6 @@
 import {
-  LayoutDashboard, MessageSquare, FolderOpen, CheckCircle,
-  Settings, LogOut, User, Bookmark, X, FileText
+  LayoutDashboard, MessageSquare, FolderOpen, CheckCircle, LogOut, User,
+  Bookmark, X
 } from "lucide-react"
 import { useLang } from "../i18n/LanguageContext"
 import LanguageDropdown from "./LanguageDropdown"
@@ -26,7 +26,7 @@ export default function Sidebar({ active, setActive, user, onLogout, open, onClo
     { icon: MessageSquare,   label: tr('nav_chat'),        id: "chat"       },
     { icon: FolderOpen,      label: tr('nav_documents'),   id: "documents"  },
     { icon: CheckCircle,     label: tr('nav_eligibility'), id: "eligibility"},
-    { icon: Bookmark,        label: "Saved Schemes",       id: "saved"      },
+    { icon: Bookmark,        label: tr('nav_saved'),       id: "saved"      },
     { icon: User,            label: tr('nav_profile'),     id: "profile"    },
   ]
 
@@ -91,10 +91,6 @@ export default function Sidebar({ active, setActive, user, onLogout, open, onClo
 
       {/* Bottom */}
       <div className="px-3 pb-3 pt-2 border-t border-white/5 space-y-0.5">
-        <button className="w-full flex items-center gap-3 px-3 py-2.5 rounded text-sm text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all cursor-pointer">
-          <Settings size={15} className="flex-shrink-0" />
-          <span className="truncate">{tr('nav_settings')}</span>
-        </button>
         <button
           onClick={onLogout}
           className="w-full flex items-center gap-3 px-3 py-2.5 rounded text-sm text-slate-500 hover:text-red-400 hover:bg-red-500/5 transition-all cursor-pointer"

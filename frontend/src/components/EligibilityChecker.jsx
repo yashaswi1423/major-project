@@ -1,46 +1,38 @@
 ﻿import { useState, useEffect } from 'react'
 import {
-  Sparkles, ChevronRight, Star, Users, Home, GraduationCap,
-  Briefcase, Heart, X, ExternalLink, Phone, CheckCircle,
-  AlertCircle, FileText, ListChecks, BookOpen, Wheat, Shield,
-  IndianRupee, Loader2, ArrowRight, Clock, Search, Bookmark,
-  BookmarkCheck, Filter
+  Sparkles, ChevronRight, Star, X, ExternalLink, Phone, CheckCircle,
+  AlertCircle, FileText, ListChecks, BookOpen, Loader2, ArrowRight, Search,
+  Bookmark, BookmarkCheck, Filter
 } from 'lucide-react'
 import { useLang } from '../i18n/LanguageContext'
+import { apiFetch, apiJson } from '../api'
+import MessageText from './MessageText'
+import { schemeIcons, categoryColors, DefaultSchemeIcon } from './schemeStyles'
 
-const FOCUSED_CATEGORIES = ['education', 'employment', 'pension', 'insurance', 'agriculture', 'welfare']
-
-const schemeIcons = {
-  housing:    Home,
-  education:  GraduationCap,
-  employment: Briefcase,
-  health:     Heart,
-  agriculture:Wheat,
-  pension:    Users,
-  insurance:  Shield,
-  welfare:    IndianRupee,
+// Age in completed years from a YYYY-MM-DD date of birth
+function ageFromDob(dob) {
+  if (!dob) return ''
+  const birth = new Date(`${dob}T00:00:00`)
+  if (Number.isNaN(birth.getTime())) return ''
+  const today = new Date()
+  let age = today.getFullYear() - birth.getFullYear()
+  const m = today.getMonth() - birth.getMonth()
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--
+  return age > 0 ? String(age) : ''
 }
 
-const categoryColors = {
-  housing:    { bg: 'bg-blue-500/10',   text: 'text-blue-400',   border: 'border-blue-500/20' },
-  education:  { bg: 'bg-purple-500/10', text: 'text-purple-400', border: 'border-purple-500/20' },
-  employment: { bg: 'bg-amber-500/10',  text: 'text-amber-400',  border: 'border-amber-500/20' },
-  health:     { bg: 'bg-rose-500/10',   text: 'text-rose-400',   border: 'border-rose-500/20' },
-  agriculture:{ bg: 'bg-green-500/10',  text: 'text-green-400',  border: 'border-green-500/20' },
-  pension:    { bg: 'bg-cyan-500/10',   text: 'text-cyan-400',   border: 'border-cyan-500/20' },
-  insurance:  { bg: 'bg-indigo-500/10', text: 'text-indigo-400', border: 'border-indigo-500/20' },
-  welfare:    { bg: 'bg-teal-500/10',   text: 'text-teal-400',   border: 'border-teal-500/20' },
-}
+const CATEGORY_OPTIONS = ['General', 'OBC', 'SC', 'ST']
+const GENDER_OPTIONS   = ['Female', 'Male', 'Other']
 
-// â”€â”€ Scheme Detail Modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
+// ── Scheme Detail Modal ─────────────────────────────────────────────────────
+function SchemeModal({ scheme, onClose, savedSchemes, onToggleSave }) {
   const { tr, lang } = useLang()
   const [guideLoading, setGuideLoading] = useState(false)
   const [guide, setGuide]               = useState('')
   const [guideError, setGuideError]     = useState('')
 
   if (!scheme) return null
-  const Icon    = schemeIcons[scheme.category] || Users
+  const Icon    = schemeIcons[scheme.category] || DefaultSchemeIcon
   const colors  = categoryColors[scheme.category] || categoryColors.welfare
   const isSaved = savedSchemes?.includes(scheme.name)
 
@@ -49,14 +41,10 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
     setGuideError('')
     setGuide('')
     try {
-      const res  = await fetch('/api/scheme/apply-guide', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scheme_name: scheme.name, user_id: user?.user_id || 'default_user', lang })
-      })
+      const res  = await apiJson('/api/scheme/apply-guide', 'POST', { scheme_name: scheme.name, lang })
       const data = await res.json()
       if (data.guide) setGuide(data.guide)
-      else setGuideError('Could not generate guide. Try again.')
+      else setGuideError(data.error || 'Could not generate guide. Try again.')
     } catch {
       setGuideError('Could not connect to backend.')
     }
@@ -148,10 +136,10 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
             {(scheme.ready_docs?.length > 0 || scheme.missing_docs?.length > 0) && (
               <div className="mt-2 flex gap-3 text-xs">
                 {scheme.ready_docs?.length > 0 && (
-                  <span className="text-emerald-400">âœ“ {scheme.ready_docs.length} {tr('modal_ready')}</span>
+                  <span className="text-emerald-400">✓ {scheme.ready_docs.length} {tr('modal_ready')}</span>
                 )}
                 {scheme.missing_docs?.length > 0 && (
-                  <span className="text-amber-400">âš  {scheme.missing_docs.length} {tr('modal_missing')}</span>
+                  <span className="text-amber-400">⚠ {scheme.missing_docs.length} {tr('modal_missing')}</span>
                 )}
               </div>
             )}
@@ -180,7 +168,7 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
               <div className="flex items-center gap-2">
                 <Sparkles size={14} className="text-purple-400" />
                 <span className="text-sm font-semibold text-white">AI Personalised Guide</span>
-                <span className="text-xs text-slate-500">â€” based on your profile & documents</span>
+                <span className="text-xs text-slate-500">— based on your profile & documents</span>
               </div>
               {!guide && !guideLoading && (
                 <button onClick={fetchGuide}
@@ -192,7 +180,7 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
             {guideLoading && (
               <div className="px-4 py-6 flex items-center justify-center gap-2 text-slate-400 text-sm">
                 <Loader2 size={16} className="animate-spin text-purple-400" />
-                Gemini is generating your personalised guideâ€¦
+                Generating your personalised guide…
               </div>
             )}
             {guideError && (
@@ -200,7 +188,7 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
             )}
             {guide && (
               <div className="px-4 py-4">
-                <div className="text-slate-200 text-xs leading-relaxed whitespace-pre-wrap">{guide}</div>
+                <div className="text-slate-200 text-xs leading-relaxed"><MessageText text={guide} /></div>
                 <button onClick={fetchGuide}
                   className="mt-3 flex items-center gap-1 text-xs text-purple-400 hover:text-purple-300 cursor-pointer">
                   <Loader2 size={11} /> Regenerate
@@ -230,17 +218,16 @@ function SchemeModal({ scheme, onClose, user, savedSchemes, onToggleSave }) {
   )
 }
 
-// â”€â”€ Main Component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Main Component ──────────────────────────────────────────────────────────
 export default function EligibilityChecker({ user }) {
   const { tr } = useLang()
 
   const [form, setForm] = useState({
-    age:       user?.dob ? String(new Date().getFullYear() - new Date(user.dob).getFullYear()) : '',
-    income:    '',
-    category:  user?.category || '',
-    state:     user?.state || '',
-    gender:    '',
-    education: '',
+    age:      ageFromDob(user?.dob),
+    income:   '',
+    category: CATEGORY_OPTIONS.includes(user?.category) ? user.category : '',
+    state:    user?.state || '',
+    gender:   '',
   })
   const [result, setResult]       = useState(null)
   const [loading, setLoading]     = useState(false)
@@ -257,38 +244,31 @@ export default function EligibilityChecker({ user }) {
 
   // Load saved scheme names on mount
   useEffect(() => {
-    const uid = user?.user_id || 'default_user'
-    fetch(`/api/saved-schemes?user_id=${uid}`)
+    apiFetch('/api/saved-schemes')
       .then(r => r.json())
       .then(data => {
         if (Array.isArray(data)) setSavedSchemes(data.map(s => s.scheme_name))
       })
       .catch(() => {})
-  }, [user])
+  }, [user?.user_id])
 
   const handleToggleSave = async (scheme) => {
-    const uid = user?.user_id || 'default_user'
     const isSaved = savedSchemes.includes(scheme.name)
     setSaveLoading(scheme.name)
     try {
       if (isSaved) {
-        await fetch(`/api/saved-schemes/${encodeURIComponent(scheme.name)}?user_id=${uid}`, { method: 'DELETE' })
+        const res = await apiFetch(`/api/saved-schemes/${encodeURIComponent(scheme.name)}`, { method: 'DELETE' })
+        if (!res.ok) throw new Error()
         setSavedSchemes(prev => prev.filter(n => n !== scheme.name))
       } else {
-        await fetch('/api/saved-schemes', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: uid, scheme })
-        })
+        const res = await apiJson('/api/saved-schemes', 'POST', { scheme })
+        if (!res.ok) throw new Error()
         setSavedSchemes(prev => [...prev, scheme.name])
       }
-    } catch { /* ignore */ }
+    } catch {
+      setError('Could not update your saved schemes. Try again.')
+    }
     setSaveLoading('')
-  }
-
-  const normalizeCategory = (val) => {
-    const map = { 'general':'General','gen':'General','obc':'OBC','sc':'SC','scheduled caste':'SC','st':'ST','scheduled tribe':'ST' }
-    return map[val.toLowerCase().trim()] || val.trim()
   }
 
   const handleCheck = async () => {
@@ -301,25 +281,17 @@ export default function EligibilityChecker({ user }) {
     setActiveFilter('all')
     setLoading(true)
     const payload = {
-      ...form,
-      category: normalizeCategory(form.category),
-      gender: form.gender ? form.gender.charAt(0).toUpperCase() + form.gender.slice(1).toLowerCase() : '',
-      user_id: user?.user_id || 'default_user',
-      scheme_focus: 'financial_education',
+      age:      form.age,
+      income:   form.income,
+      category: form.category,
+      state:    form.state,
+      gender:   form.gender,
     }
     try {
-      const res  = await fetch('/api/eligibility', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      })
+      const res  = await apiJson('/api/eligibility', 'POST', payload)
       const data = await res.json()
       if (data.error) { setError(data.error); setLoading(false); return }
-      const filtered = {
-        ...data,
-        schemes: (data.schemes || []).filter(s => FOCUSED_CATEGORIES.includes(s.category)),
-      }
-      filtered.count = filtered.schemes.length
-      setResult(filtered)
+      setResult(data)
     } catch {
       setError(tr('elig_no_backend'))
     }
@@ -338,12 +310,11 @@ export default function EligibilityChecker({ user }) {
     : []
 
   const fields = [
-    { key: 'age',       label: tr('elig_age'),       placeholder: tr('elig_age_ph'),    type: 'number' },
-    { key: 'income',    label: tr('elig_income'),     placeholder: tr('elig_income_ph'), type: 'number' },
-    { key: 'category',  label: tr('elig_category'),   placeholder: tr('elig_cat_ph'),   type: 'text'   },
-    { key: 'state',     label: tr('elig_state'),      placeholder: tr('elig_state_ph'), type: 'text'   },
-    { key: 'gender',    label: tr('elig_gender'),     placeholder: tr('elig_gender_ph'),type: 'text'   },
-    { key: 'education', label: tr('elig_education'),  placeholder: tr('elig_edu_ph'),   type: 'text'   },
+    { key: 'age',      label: tr('elig_age'),      placeholder: tr('elig_age_ph'),    type: 'number' },
+    { key: 'income',   label: tr('elig_income'),   placeholder: tr('elig_income_ph'), type: 'number' },
+    { key: 'category', label: tr('elig_category'), placeholder: tr('elig_cat_ph'),    options: CATEGORY_OPTIONS },
+    { key: 'state',    label: tr('elig_state'),    placeholder: tr('elig_state_ph'),  type: 'text'   },
+    { key: 'gender',   label: tr('elig_gender'),   placeholder: tr('elig_gender_ph'), options: GENDER_OPTIONS },
   ]
 
   return (
@@ -352,7 +323,6 @@ export default function EligibilityChecker({ user }) {
         <SchemeModal
           scheme={selected}
           onClose={() => setSelected(null)}
-          user={user}
           savedSchemes={savedSchemes}
           onToggleSave={handleToggleSave}
         />
@@ -361,10 +331,9 @@ export default function EligibilityChecker({ user }) {
       <div>
         <h1 className="text-lg sm:text-xl font-semibold text-white">{tr('elig_title')}</h1>
         <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{tr('elig_sub')}</p>
-        <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 px-3 py-1.5 rounded-full">
-          <IndianRupee size={10} />
-          <GraduationCap size={10} />
-          {tr('elig_focus')}
+        <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-blue-300 bg-blue-500/10 border border-blue-500/20 px-3 py-1.5 rounded-full">
+          <Sparkles size={10} />
+          23 schemes — education, employment &amp; finance
         </div>
       </div>
 
@@ -383,11 +352,23 @@ export default function EligibilityChecker({ user }) {
           {fields.map(f => (
             <div key={f.key}>
               <label className="text-xs text-slate-400 mb-1.5 block">{f.label}</label>
-              <input
-                type={f.type} placeholder={f.placeholder} value={form[f.key]}
-                onChange={e => setForm(p => ({ ...p, [f.key]: e.target.value }))}
-                className="w-full bg-white/5 border border-white/8 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-600 outline-none focus:border-blue-500/50 focus:bg-blue-500/5 transition-all"
-              />
+              {f.options ? (
+                <select
+                  value={form[f.key]}
+                  onChange={e => setForm(p => ({ ...p, [f.key]: e.target.value }))}
+                  className={`w-full bg-white/5 border border-white/8 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-blue-500/50 transition-all cursor-pointer ${form[f.key] ? 'text-white' : 'text-slate-500'}`}
+                >
+                  <option value="" className="bg-[#0B0F14]">{f.placeholder}</option>
+                  {f.options.map(o => <option key={o} value={o} className="bg-[#0B0F14] text-white">{o}</option>)}
+                </select>
+              ) : (
+                <input
+                  type={f.type} placeholder={f.placeholder} value={form[f.key]}
+                  min={f.type === 'number' ? 0 : undefined}
+                  onChange={e => setForm(p => ({ ...p, [f.key]: e.target.value }))}
+                  className="w-full bg-white/5 border border-white/8 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-600 outline-none focus:border-blue-500/50 focus:bg-blue-500/5 transition-all"
+                />
+              )}
             </div>
           ))}
         </div>
@@ -442,7 +423,7 @@ export default function EligibilityChecker({ user }) {
                 <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Search schemesâ€¦"
+                  placeholder="Search schemes…"
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   className="w-full bg-white/5 border border-white/8 rounded-xl pl-9 pr-4 py-2.5 text-sm text-white placeholder-slate-600 outline-none focus:border-blue-500/50 transition-all"
@@ -476,11 +457,11 @@ export default function EligibilityChecker({ user }) {
               </div>
             )}
             {displayedSchemes.map((scheme, i) => {
-              const Icon    = schemeIcons[scheme.category] || Users
+              const Icon    = schemeIcons[scheme.category] || DefaultSchemeIcon
               const colors  = categoryColors[scheme.category] || categoryColors.welfare
               const isSaved = savedSchemes.includes(scheme.name)
               return (
-                <div key={i} className="w-full glass rounded-2xl p-3 sm:p-4 card-hover scheme-card flex items-center gap-3 text-left group fade-in-up" style={{ animationDelay: `${i * 0.05}s` }}>
+                <div key={scheme.name} className="w-full glass rounded-2xl p-3 sm:p-4 card-hover scheme-card flex items-center gap-3 text-left group fade-in-up" style={{ animationDelay: `${i * 0.05}s` }}>
                   <button onClick={() => setSelected(scheme)} className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer">
                     <div className={`w-9 h-9 ${colors.bg} rounded-xl flex items-center justify-center flex-shrink-0`}>
                       <Icon size={16} className={colors.text} />
@@ -492,7 +473,7 @@ export default function EligibilityChecker({ user }) {
                         <p className="text-emerald-400 text-[10px] mt-0.5">
                           <CheckCircle size={9} className="inline mr-0.5" />
                           {scheme.ready_docs.length} {tr('modal_ready')}
-                          {scheme.missing_docs?.length > 0 && <span className="text-amber-400 ml-1.5">Â· {scheme.missing_docs.length} {tr('modal_missing')}</span>}
+                          {scheme.missing_docs?.length > 0 && <span className="text-amber-400 ml-1.5">· {scheme.missing_docs.length} {tr('modal_missing')}</span>}
                         </p>
                       )}
                     </div>

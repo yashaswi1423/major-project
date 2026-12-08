@@ -1,466 +1,678 @@
-from flask import Flask, request, jsonify, send_file
+from flask import Flask, request, jsonify, send_file, g
 from flask_cors import CORS
-import json
-import os
-import uuid
+import json, os, re, uuid, sqlite3, secrets, hmac, time, mimetypes
 from datetime import datetime, timedelta
+from functools import wraps
+from collections import defaultdict, deque
+from threading import Lock
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+from contextlib import contextmanager
 
-# Auto-load .env if python-dotenv is installed
 try:
     from dotenv import load_dotenv
-    load_dotenv()
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
 except ImportError:
-    pass  # dotenv optional — env vars can be set directly
+    pass
 
-from supabase import create_client, Client
-from nlp_engine import get_response, get_response_with_docs
+from nlp_engine import get_response_with_docs, get_apply_guide, get_scheme_comparison
 
-app = Flask(__name__)
-CORS(app)
-
-# ── Supabase config ───────────────────────────────────────────────────────────
-SUPABASE_URL = "https://ujlcrfobmdjrwldijhzl.supabase.co"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVqbGNyZm9ibWRqcndsZGlqaHpsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc4MDMxMzksImV4cCI6MjEwMzM3OTEzOX0.AEiK7OpT8ObAxE-Uf_f8UKVFeyPzzgd8LRzg0zBRUv8"
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+try:
+    from apscheduler.schedulers.background import BackgroundScheduler
+    _scheduler_available = True
+except ImportError:
+    _scheduler_available = False
 
 # ── Config ────────────────────────────────────────────────────────────────────
-BASE_DIR      = os.path.dirname(__file__)
-SCHEMES_PATH  = os.path.join(BASE_DIR, 'data', 'schemes.json')
-UPLOAD_FOLDER = os.path.join(BASE_DIR, 'data', 'uploads')
+BASE_DIR      = os.path.dirname(os.path.abspath(__file__))
+_LOCAL_DATA   = os.path.join(BASE_DIR, 'data')
+_D_DRIVE_DATA = r'D:\civicai-data'   # used on this machine to save C: drive space
+# Priority: CIVICAI_DATA_DIR env var > D:\civicai-data (if it exists) > backend/data
+DATA_DIR      = (os.environ.get('CIVICAI_DATA_DIR')
+                 or (_D_DRIVE_DATA if os.path.isdir(_D_DRIVE_DATA) else _LOCAL_DATA))
+DB_PATH       = os.path.join(DATA_DIR, 'civicai.db')
+SCHEMES_PATH  = os.path.join(DATA_DIR, 'schemes.json')
+if not os.path.exists(SCHEMES_PATH):          # schemes.json ships with the code
+    SCHEMES_PATH = os.path.join(_LOCAL_DATA, 'schemes.json')
+UPLOAD_FOLDER = os.path.join(DATA_DIR, 'uploads')
 ALLOWED_EXT   = {'pdf', 'jpg', 'jpeg', 'png'}
+MAX_UPLOAD_MB = 10
+MAX_CHAT_CHARS = 2000
 
-FINANCIAL_EDU_CATEGORIES = {
-    'education', 'employment', 'pension', 'insurance', 'agriculture', 'welfare'
-}
+USER_TOKEN_DAYS   = 7       # user sessions
+ADMIN_TOKEN_HOURS = 8       # admin sessions
+DOC_VIEW_MINUTES  = 10      # one-time document view links
+OTP_MINUTES       = 15
+OTP_MAX_ATTEMPTS  = 5
+# No email/SMS service is configured, so the OTP is shown in the UI (demo mode).
+DEMO_SHOW_OTP = os.environ.get('DEMO_SHOW_OTP', 'true').lower() in ('1', 'true', 'yes')
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+print(f"[Config] Data directory: {DATA_DIR}")
 
+def _load_secret_key():
+    """SECRET_KEY from env, otherwise a random key persisted next to the DB."""
+    key = os.environ.get('SECRET_KEY')
+    if key:
+        return key
+    path = os.path.join(DATA_DIR, '.secret_key')
+    if os.path.exists(path):
+        with open(path, encoding='utf-8') as f:
+            return f.read().strip()
+    key = secrets.token_hex(32)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(key)
+    return key
+
+SECRET_KEY = _load_secret_key()
+_user_signer  = URLSafeTimedSerializer(SECRET_KEY, salt='civicai-user')
+_admin_signer = URLSafeTimedSerializer(SECRET_KEY, salt='civicai-admin')
+_doc_signer   = URLSafeTimedSerializer(SECRET_KEY, salt='civicai-doc-view')
+
+app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = (MAX_UPLOAD_MB + 1) * 1024 * 1024
+# The frontend talks to the API through the Vite proxy (same origin); CORS is only
+# needed if the frontend is served from another origin.
+_origins = [o.strip() for o in os.environ.get(
+    'FRONTEND_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173').split(',') if o.strip()]
+CORS(app, origins=_origins, expose_headers=['X-Auth-Expired'])
+
+def body():
+    """JSON request body as a dict, even when it is missing or malformed."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+def text_field(data, key, default='', limit=200):
+    return str(data.get(key) or default).strip()[:limit]
+
+@app.errorhandler(413)
+def too_large(_e):
+    return jsonify({'error': f'File too large. Max {MAX_UPLOAD_MB} MB.'}), 413
+
+@app.errorhandler(404)
+def not_found(_e):
+    return jsonify({'error': 'Not found'}), 404
+
+@app.errorhandler(405)
+def method_not_allowed(_e):
+    return jsonify({'error': 'Method not allowed'}), 405
+
+@app.errorhandler(500)
+def server_error(_e):
+    return jsonify({'error': 'Internal server error. Please try again.'}), 500
+
+# ── Admin credentials ─────────────────────────────────────────────────────────
+_ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
+_ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+if not _ADMIN_PASSWORD:
+    _ADMIN_PASSWORD = "civicai2026"
+    print("[Config] WARNING: ADMIN_PASSWORD not set in .env - using the default demo password")
+_ADMIN_PW_HASH = generate_password_hash(_ADMIN_PASSWORD, method='pbkdf2:sha256', salt_length=16)
+
+# ── Simple in-memory rate limiting (login / OTP) ──────────────────────────────
+_attempts = defaultdict(deque)
+_attempts_lock = Lock()
+
+def too_many_attempts(key, limit=5, window=600):
+    """True if `key` already failed `limit` times within `window` seconds."""
+    nowt = time.time()
+    with _attempts_lock:
+        q = _attempts[key]
+        while q and nowt - q[0] > window:
+            q.popleft()
+        return len(q) >= limit
+
+def record_failure(key):
+    with _attempts_lock:
+        _attempts[key].append(time.time())
+
+def clear_failures(key):
+    with _attempts_lock:
+        _attempts.pop(key, None)
+
+def client_ip():
+    return request.remote_addr or 'unknown'
+
+# ── SQLite helpers ────────────────────────────────────────────────────────────
+@contextmanager
+def get_db():
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def _add_column(db, table, column, ddl):
+    cols = [r[1] for r in db.execute(f"PRAGMA table_info({table})").fetchall()]
+    if column not in cols:
+        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        print(f"[DB] Added column {table}.{column}")
+
+def init_db():
+    with get_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            email TEXT UNIQUE NOT NULL,
+            password TEXT NOT NULL,
+            phone TEXT DEFAULT '',
+            state TEXT DEFAULT '',
+            category TEXT DEFAULT 'General',
+            dob TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS chat_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            message TEXT NOT NULL,
+            timestamp TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS documents (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            size INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'pending',
+            timestamp TEXT NOT NULL,
+            extracted_text TEXT DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS eligibility_checks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            input TEXT,
+            result TEXT,
+            timestamp TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS saved_schemes (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            scheme_name TEXT NOT NULL,
+            scheme_data TEXT,
+            saved_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS notifications (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            type TEXT DEFAULT 'info',
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            read INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            email TEXT NOT NULL,
+            otp TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used INTEGER DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_user    ON chat_history(user_id);
+        CREATE INDEX IF NOT EXISTS idx_docs_user    ON documents(user_id);
+        CREATE INDEX IF NOT EXISTS idx_elig_user    ON eligibility_checks(user_id);
+        CREATE INDEX IF NOT EXISTS idx_saved_user   ON saved_schemes(user_id);
+        CREATE INDEX IF NOT EXISTS idx_notif_user   ON notifications(user_id);
+        """)
+        # migrations for databases created by older versions
+        _add_column(db, 'documents', 'password_hash', "TEXT DEFAULT ''")
+        _add_column(db, 'documents', 'text_checked', "INTEGER DEFAULT 0")
+        _add_column(db, 'password_reset_tokens', 'attempts', "INTEGER DEFAULT 0")
+
+init_db()
+
+# ── Utilities ─────────────────────────────────────────────────────────────────
+def now():
+    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+_schemes_cache = {'mtime': None, 'data': []}
 
 def load_schemes():
-    with open(SCHEMES_PATH, encoding='utf-8') as f:
-        return json.load(f)
+    """schemes.json, re-read only when the file changes."""
+    mtime = os.path.getmtime(SCHEMES_PATH)
+    if _schemes_cache['mtime'] != mtime:
+        with open(SCHEMES_PATH, encoding='utf-8') as f:
+            _schemes_cache['data'] = json.load(f)
+        _schemes_cache['mtime'] = mtime
+    return _schemes_cache['data']
 
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXT
 
-def now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+_MAGIC = {
+    'pdf':  (b'%PDF',),
+    'png':  (b'\x89PNG\r\n\x1a\n',),
+    'jpg':  (b'\xff\xd8\xff',),
+    'jpeg': (b'\xff\xd8\xff',),
+}
 
-def hash_password(password: str) -> str:
-    return generate_password_hash(password, method='pbkdf2:sha256', salt_length=16)
+def content_matches_extension(file_storage, ext):
+    head = file_storage.stream.read(8)
+    file_storage.stream.seek(0)
+    return any(head.startswith(m) for m in _MAGIC.get(ext, ()))
 
-def verify_password(stored_hash: str, password: str) -> bool:
-    return check_password_hash(stored_hash, password)
+def row_to_dict(row):
+    return dict(row) if row else None
 
+def rows_to_list(rows):
+    return [dict(r) for r in rows]
+
+def public_user(user, token=None):
+    data = {'success': True, 'user_id': user['id'], 'name': user['name'], 'email': user['email'],
+            'phone': user['phone'], 'state': user['state'], 'category': user['category'],
+            'dob': user['dob'], 'created_at': user['created_at']}
+    if token:
+        data['token'] = token
+    return data
+
+def hash_password(pw):
+    return generate_password_hash(pw, method='pbkdf2:sha256', salt_length=16)
+
+# ── Auth tokens ───────────────────────────────────────────────────────────────
+def _pw_version(password_hash):
+    # part of the password hash: changing the password invalidates old tokens
+    return password_hash[-12:]
+
+def issue_user_token(user):
+    return _user_signer.dumps({'uid': user['id'], 'pv': _pw_version(user['password'])})
+
+def _request_token():
+    auth = request.headers.get('Authorization', '')
+    if auth.startswith('Bearer '):
+        return auth[7:].strip()
+    return request.args.get('token', '')
+
+def _auth_error(msg='Your session has expired. Please sign in again.'):
+    resp = jsonify({'error': msg})
+    resp.status_code = 401
+    resp.headers['X-Auth-Expired'] = '1'
+    return resp
+
+def require_user(fn):
+    """Route decorator: authenticates the user from the session token -> g.user_id."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        token = _request_token()
+        if not token:
+            return _auth_error('Please sign in to continue.')
+        try:
+            payload = _user_signer.loads(token, max_age=USER_TOKEN_DAYS * 86400)
+        except (BadSignature, SignatureExpired):
+            return _auth_error()
+        with get_db() as db:
+            user = row_to_dict(db.execute("SELECT * FROM users WHERE id=?", (payload.get('uid'),)).fetchone())
+        if not user or payload.get('pv') != _pw_version(user['password']):
+            return _auth_error()
+        g.user_id = user['id']
+        g.user = user
+        return fn(*args, **kwargs)
+    return wrapper
+
+def require_admin(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        token = request.headers.get('X-Admin-Token', '') or request.args.get('token', '')
+        try:
+            _admin_signer.loads(token, max_age=ADMIN_TOKEN_HOURS * 3600)
+        except (BadSignature, SignatureExpired):
+            return _auth_error('Admin session expired. Please log in again.')
+        return fn(*args, **kwargs)
+    return wrapper
 
 # ── Document text extraction ──────────────────────────────────────────────────
-def extract_text_from_file(filepath: str) -> str:
-    """Extract text from PDF or image file."""
+def extract_text_from_file(filepath):
     ext = filepath.rsplit('.', 1)[-1].lower()
     text = ''
-
     if ext == 'pdf':
         try:
             from PyPDF2 import PdfReader
             reader = PdfReader(filepath)
             for page in reader.pages:
-                page_text = page.extract_text()
-                if page_text:
-                    text += page_text + '\n'
+                t = page.extract_text()
+                if t: text += t + '\n'
         except Exception as e:
-            print(f"[PDF extract error] {e}")
-
+            print(f"[PDF error] {e}")
     elif ext in ('jpg', 'jpeg', 'png'):
-        # Try pytesseract OCR first; fall back to Gemini vision if available
         try:
             import pytesseract
             from PIL import Image as PILImage
-            img  = PILImage.open(filepath)
-            text = pytesseract.image_to_string(img, lang='eng+hin+tel+kan')
-        except Exception as ocr_err:
-            print(f"[OCR fallback — trying Gemini vision] {ocr_err}")
+            img = PILImage.open(filepath)
             try:
-                import google.generativeai as genai_vision
-                import PIL.Image
-                img_pil  = PIL.Image.open(filepath)
-                model    = genai_vision.GenerativeModel('gemini-2.0-flash')
-                response = model.generate_content([
-                    "Extract all text from this document image. Return only the text, no commentary.",
-                    img_pil
-                ])
-                text = response.text.strip()
-            except Exception as e2:
-                print(f"[Gemini vision error] {e2}")
-                text = f"[Image document: {os.path.basename(filepath)}]"
-
+                text = pytesseract.image_to_string(img, lang='eng+hin+tel+kan')
+            except pytesseract.TesseractError:
+                # Indic language packs not installed -> English only
+                text = pytesseract.image_to_string(img, lang='eng')
+        except Exception as e:
+            print(f"[OCR unavailable] {e}")
+            text = ''
     return text.strip()
 
+def get_user_documents_text(user_id):
+    """Document names + extracted text from the DB (no disk re-read on every message)."""
+    with get_db() as db:
+        rows = rows_to_list(db.execute(
+            "SELECT id, name, filename, extracted_text, text_checked FROM documents WHERE user_id=?",
+            (user_id,)).fetchall())
+        parts = []
+        for row in rows:
+            text = row['extracted_text'] or ''
+            # Rows from older versions were stored without text: extract once and remember
+            if not text and not row['text_checked']:
+                filepath = os.path.join(UPLOAD_FOLDER, row['filename'])
+                if os.path.exists(filepath):
+                    text = extract_text_from_file(filepath)
+                db.execute("UPDATE documents SET extracted_text=?, text_checked=1 WHERE id=?",
+                           (text[:5000], row['id']))
+            if text:
+                parts.append(f"Document: {row['name']}\nExtracted content:\n{text[:2500]}")
+            else:
+                parts.append(f"Document uploaded: {row['name']} (text not extractable)")
+    return '\n\n---\n\n'.join(parts)
 
-def get_user_documents_text(user_id: str) -> str:
-    """Get all document names + extracted text for a user."""
-    docs = supabase.table('documents').select('name,filename').eq('user_id', user_id).execute()
-    if not docs.data:
+def profile_context(user):
+    if not user:
         return ''
+    return (f"Name={user.get('name','')}, Category={user.get('category','')}, "
+            f"State={user.get('state','')}, DOB={user.get('dob','')}")
 
-    doc_context_parts = []
-    for doc in docs.data:
-        filename = doc.get('filename', '')
-        doc_name = doc.get('name', '')
-        filepath = os.path.join(UPLOAD_FOLDER, filename)
-
-        text = ''
-        if os.path.exists(filepath):
-            text = extract_text_from_file(filepath)
-
-        if text:
-            doc_context_parts.append(f"Document: {doc_name}\nContent:\n{text[:2000]}")
-        else:
-            doc_context_parts.append(f"Document uploaded: {doc_name}")
-
-    return '\n\n---\n\n'.join(doc_context_parts)
-
+def delete_user_data(db, user_id):
+    """Delete a user and everything they own, including uploaded files."""
+    for row in db.execute("SELECT filename FROM documents WHERE user_id=?", (user_id,)).fetchall():
+        path = os.path.join(UPLOAD_FOLDER, row['filename'])
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError as e:
+            print(f"[Delete file error] {e}")
+    for table in ('chat_history', 'eligibility_checks', 'documents', 'saved_schemes',
+                  'notifications', 'password_reset_tokens'):
+        db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+    db.execute("DELETE FROM users WHERE id=?", (user_id,))
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
+EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+CATEGORIES = {'General', 'OBC', 'SC', 'ST'}
+
+def clean_category(value):
+    v = str(value or 'General').strip()
+    return {c.lower(): c for c in CATEGORIES}.get(v.lower(), 'General')
+
 @app.route('/api/auth/register', methods=['POST'])
 def register():
-    data     = request.get_json()
-    name     = (data.get('name') or '').strip()
-    email    = (data.get('email') or '').strip().lower()
-    password = (data.get('password') or '').strip()
-    phone    = (data.get('phone') or '').strip()
-    state    = (data.get('state') or '').strip()
-    category = (data.get('category') or 'General').strip()
-    dob      = (data.get('dob') or '').strip()
+    data = body()
+    name     = text_field(data, 'name', limit=100)
+    email    = text_field(data, 'email', limit=254).lower()
+    password = text_field(data, 'password', limit=200)
+    phone    = text_field(data, 'phone', limit=20)
+    state    = text_field(data, 'state', limit=60)
+    category = clean_category(data.get('category'))
+    dob      = text_field(data, 'dob', limit=10)
 
     if not name or not email or not password:
         return jsonify({'success': False, 'error': 'Name, email and password are required'}), 400
+    if not EMAIL_RE.match(email):
+        return jsonify({'success': False, 'error': 'Please enter a valid email address'}), 400
     if len(password) < 6:
         return jsonify({'success': False, 'error': 'Password must be at least 6 characters'}), 400
 
-    existing = supabase.table('users').select('id').eq('email', email).execute()
-    if existing.data:
-        return jsonify({'success': False, 'error': 'An account with this email already exists'}), 409
-
-    user_id = str(uuid.uuid4())
-    supabase.table('users').insert({
-        'id': user_id, 'name': name, 'email': email,
-        'password': hash_password(password),
-        'phone': phone, 'state': state, 'category': category,
-        'dob': dob, 'created_at': now()
-    }).execute()
-
-    return jsonify({'success': True, 'user_id': user_id, 'name': name, 'email': email})
-
+    with get_db() as db:
+        if db.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone():
+            return jsonify({'success': False, 'error': 'An account with this email already exists'}), 409
+        user_id = str(uuid.uuid4())
+        db.execute(
+            "INSERT INTO users (id,name,email,password,phone,state,category,dob,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (user_id, name, email, hash_password(password), phone, state, category, dob, now()))
+        user = row_to_dict(db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+    return jsonify(public_user(user, issue_user_token(user)))
 
 @app.route('/api/auth/login', methods=['POST'])
 def login():
-    data     = request.get_json()
-    email    = (data.get('email') or '').strip().lower()
-    password = (data.get('password') or '').strip()
-
+    data = body()
+    email    = text_field(data, 'email', limit=254).lower()
+    password = text_field(data, 'password', limit=200)
     if not email or not password:
         return jsonify({'success': False, 'error': 'Email and password are required'}), 400
-
-    result = supabase.table('users').select('*').eq('email', email).execute()
-    if not result.data:
-        return jsonify({'success': False, 'error': 'No account found with this email'}), 401
-
-    user = result.data[0]
-    if not verify_password(user['password'], password):
-        return jsonify({'success': False, 'error': 'Incorrect password'}), 401
-
-    return jsonify({
-        'success': True, 'user_id': user['id'], 'name': user['name'],
-        'email': user['email'], 'phone': user['phone'], 'state': user['state'],
-        'category': user['category'], 'dob': user['dob'], 'created_at': user['created_at']
-    })
-
+    key = f"login:{email}:{client_ip()}"
+    if too_many_attempts(key):
+        return jsonify({'success': False, 'error': 'Too many failed attempts. Try again in 10 minutes.'}), 429
+    with get_db() as db:
+        user = row_to_dict(db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone())
+    if not user or not check_password_hash(user['password'], password):
+        record_failure(key)
+        return jsonify({'success': False, 'error': 'Incorrect email or password'}), 401
+    clear_failures(key)
+    return jsonify(public_user(user, issue_user_token(user)))
 
 @app.route('/api/auth/profile', methods=['GET'])
+@require_user
 def get_profile():
-    user_id = request.args.get('user_id', '')
-    if not user_id:
-        return jsonify({'error': 'user_id required'}), 400
-    result = supabase.table('users').select('*').eq('id', user_id).execute()
-    if not result.data:
-        return jsonify({'error': 'User not found'}), 404
-    user = result.data[0]
-    return jsonify({
-        'user_id': user['id'], 'name': user['name'], 'email': user['email'],
-        'phone': user['phone'], 'state': user['state'], 'category': user['category'],
-        'dob': user['dob'], 'created_at': user['created_at']
-    })
-
+    return jsonify(public_user(g.user))
 
 @app.route('/api/auth/profile', methods=['PUT'])
+@require_user
 def update_profile():
-    data     = request.get_json()
-    user_id  = (data.get('user_id') or '').strip()
-    name     = (data.get('name') or '').strip()
-    phone    = (data.get('phone') or '').strip()
-    state    = (data.get('state') or '').strip()
-    category = (data.get('category') or 'General').strip()
-    dob      = (data.get('dob') or '').strip()
-
-    if not user_id:
-        return jsonify({'error': 'user_id required'}), 400
-
-    supabase.table('users').update({
-        'name': name, 'phone': phone, 'state': state,
-        'category': category, 'dob': dob
-    }).eq('id', user_id).execute()
-
-    result = supabase.table('users').select('*').eq('id', user_id).execute()
-    if not result.data:
-        return jsonify({'error': 'User not found'}), 404
-    user = result.data[0]
-    return jsonify({
-        'success': True, 'user_id': user['id'], 'name': user['name'],
-        'email': user['email'], 'phone': user['phone'], 'state': user['state'],
-        'category': user['category'], 'dob': user['dob'], 'created_at': user['created_at']
-    })
-
+    data = body()
+    name = text_field(data, 'name', limit=100)
+    if not name:
+        return jsonify({'error': 'Name cannot be empty'}), 400
+    with get_db() as db:
+        db.execute("UPDATE users SET name=?,phone=?,state=?,category=?,dob=? WHERE id=?",
+                   (name, text_field(data, 'phone', limit=20), text_field(data, 'state', limit=60),
+                    clean_category(data.get('category')), text_field(data, 'dob', limit=10), g.user_id))
+        user = row_to_dict(db.execute("SELECT * FROM users WHERE id=?", (g.user_id,)).fetchone())
+    return jsonify(public_user(user))
 
 @app.route('/api/auth/forgot-password', methods=['POST'])
 def forgot_password():
-    """Generate a 6-digit OTP and store it with a 15-minute expiry."""
-    data  = request.get_json()
-    email = (data.get('email') or '').strip().lower()
+    email = text_field(body(), 'email', limit=254).lower()
     if not email:
         return jsonify({'error': 'Email is required'}), 400
-
-    result = supabase.table('users').select('id,name').eq('email', email).execute()
-    if not result.data:
-        # Return success anyway to avoid email enumeration
-        return jsonify({'success': True, 'message': 'If this email is registered, an OTP has been generated.'})
-
-    user    = result.data[0]
-    user_id = user['id']
-    otp     = str(uuid.uuid4().int)[:6]   # 6-digit numeric OTP
-    expiry  = (datetime.now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S')
-
-    # Invalidate any existing tokens for this user
-    supabase.table('password_reset_tokens').delete().eq('user_id', user_id).execute()
-
-    supabase.table('password_reset_tokens').insert({
-        'id':         str(uuid.uuid4()),
-        'user_id':    user_id,
-        'email':      email,
-        'otp':        otp,
-        'expires_at': expiry,
-        'used':       False
-    }).execute()
-
-    # In production this OTP would be emailed. For this demo we return it directly.
-    return jsonify({'success': True, 'otp': otp, 'name': user['name'],
-                    'message': f'OTP generated for {email}. Valid for 15 minutes.'})
-
+    key = f"otp-request:{client_ip()}"
+    if too_many_attempts(key, limit=10, window=3600):
+        return jsonify({'error': 'Too many OTP requests. Try again later.'}), 429
+    record_failure(key)
+    generic = {'success': True, 'message': 'If this email is registered, an OTP has been generated.'}
+    with get_db() as db:
+        user = row_to_dict(db.execute("SELECT id,name FROM users WHERE email=?", (email,)).fetchone())
+        if not user:
+            return jsonify(generic)
+        otp    = f"{secrets.randbelow(10**6):06d}"
+        expiry = (datetime.now() + timedelta(minutes=OTP_MINUTES)).strftime('%Y-%m-%d %H:%M:%S')
+        db.execute("DELETE FROM password_reset_tokens WHERE user_id=?", (user['id'],))
+        db.execute("INSERT INTO password_reset_tokens (id,user_id,email,otp,expires_at,used,attempts) "
+                   "VALUES (?,?,?,?,?,0,0)",
+                   (str(uuid.uuid4()), user['id'], email, hash_password(otp), expiry))
+    if DEMO_SHOW_OTP:
+        # Demo mode: no email service is configured, so the OTP is returned to the UI
+        return jsonify({**generic, 'otp': otp, 'name': user['name'],
+                        'message': f'OTP generated. Valid for {OTP_MINUTES} minutes.'})
+    print(f"[OTP] {email}: {otp}")
+    return jsonify(generic)
 
 @app.route('/api/auth/reset-password', methods=['POST'])
 def reset_password():
-    """Validate OTP and set a new password."""
-    data         = request.get_json()
-    email        = (data.get('email') or '').strip().lower()
-    otp          = (data.get('otp') or '').strip()
-    new_password = (data.get('new_password') or '').strip()
-
+    data         = body()
+    email        = text_field(data, 'email', limit=254).lower()
+    otp          = text_field(data, 'otp', limit=10)
+    new_password = text_field(data, 'new_password', limit=200)
     if not email or not otp or not new_password:
         return jsonify({'error': 'Email, OTP and new password are required'}), 400
     if len(new_password) < 6:
         return jsonify({'error': 'Password must be at least 6 characters'}), 400
-
-    token_row = supabase.table('password_reset_tokens') \
-        .select('*').eq('email', email).eq('otp', otp).execute()
-
-    if not token_row.data:
-        return jsonify({'error': 'Invalid OTP. Please request a new one.'}), 400
-
-    token = token_row.data[0]
-
-    if token.get('used'):
-        return jsonify({'error': 'This OTP has already been used.'}), 400
-
-    expiry = datetime.strptime(token['expires_at'], '%Y-%m-%d %H:%M:%S')
-    if datetime.now() > expiry:
-        return jsonify({'error': 'OTP has expired. Please request a new one.'}), 400
-
-    # Update password
-    supabase.table('users').update({
-        'password': hash_password(new_password)
-    }).eq('id', token['user_id']).execute()
-
-    # Mark token as used
-    supabase.table('password_reset_tokens').update({'used': True}).eq('id', token['id']).execute()
-
+    with get_db() as db:
+        token = row_to_dict(db.execute(
+            "SELECT * FROM password_reset_tokens WHERE email=? AND used=0", (email,)).fetchone())
+        if not token:
+            return jsonify({'error': 'Invalid OTP. Please request a new one.'}), 400
+        if datetime.now() > datetime.strptime(token['expires_at'], '%Y-%m-%d %H:%M:%S'):
+            return jsonify({'error': 'OTP has expired. Please request a new one.'}), 400
+        if (token['attempts'] or 0) >= OTP_MAX_ATTEMPTS:
+            return jsonify({'error': 'Too many wrong attempts. Please request a new OTP.'}), 400
+        stored = token['otp']
+        valid = (check_password_hash(stored, otp) if stored.startswith('pbkdf2:')
+                 else hmac.compare_digest(stored, otp))
+        if not valid:
+            db.execute("UPDATE password_reset_tokens SET attempts=attempts+1 WHERE id=?", (token['id'],))
+            left = OTP_MAX_ATTEMPTS - (token['attempts'] or 0) - 1
+            return jsonify({'error': f'Incorrect OTP. {left} attempt(s) left.'}), 400
+        db.execute("UPDATE users SET password=? WHERE id=?", (hash_password(new_password), token['user_id']))
+        db.execute("UPDATE password_reset_tokens SET used=1 WHERE id=?", (token['id'],))
     return jsonify({'success': True, 'message': 'Password reset successfully. You can now sign in.'})
 
-
 @app.route('/api/auth/change_password', methods=['POST'])
+@require_user
 def change_password():
-    data         = request.get_json()
-    user_id      = (data.get('user_id') or '').strip()
-    old_password = (data.get('old_password') or '').strip()
-    new_password = (data.get('new_password') or '').strip()
-
-    if not user_id or not old_password or not new_password:
-        return jsonify({'error': 'user_id, old_password and new_password are required'}), 400
+    data         = body()
+    old_password = text_field(data, 'old_password', limit=200)
+    new_password = text_field(data, 'new_password', limit=200)
+    if not old_password or not new_password:
+        return jsonify({'error': 'Current and new password are required'}), 400
     if len(new_password) < 6:
         return jsonify({'error': 'New password must be at least 6 characters'}), 400
-
-    result = supabase.table('users').select('password').eq('id', user_id).execute()
-    if not result.data:
-        return jsonify({'error': 'User not found'}), 404
-    if not verify_password(result.data[0]['password'], old_password):
+    if not check_password_hash(g.user['password'], old_password):
         return jsonify({'error': 'Current password is incorrect'}), 401
+    with get_db() as db:
+        db.execute("UPDATE users SET password=? WHERE id=?", (hash_password(new_password), g.user_id))
+        user = row_to_dict(db.execute("SELECT * FROM users WHERE id=?", (g.user_id,)).fetchone())
+    # old sessions are now invalid; give this session a fresh token
+    return jsonify({'success': True, 'token': issue_user_token(user)})
 
-    supabase.table('users').update({'password': hash_password(new_password)}).eq('id', user_id).execute()
+@app.route('/api/auth/account', methods=['DELETE'])
+@require_user
+def delete_account():
+    password = text_field(body(), 'password', limit=200)
+    if not password or not check_password_hash(g.user['password'], password):
+        return jsonify({'error': 'Password is incorrect'}), 401
+    with get_db() as db:
+        delete_user_data(db, g.user_id)
     return jsonify({'success': True})
-
 
 # ── Chat ──────────────────────────────────────────────────────────────────────
 @app.route('/api/chat', methods=['POST'])
+@require_user
 def chat():
-    data    = request.get_json()
-    message = data.get('message', '').strip()
-    user_id = data.get('user_id', 'default_user')
-    lang    = data.get('lang', 'en')
-
+    data    = body()
+    message = str(data.get('message') or '').strip()
+    lang    = text_field(data, 'lang', 'en', limit=5)
     if not message:
         return jsonify({'error': 'Empty message'}), 400
+    if len(message) > MAX_CHAT_CHARS:
+        return jsonify({'error': f'Message is too long (max {MAX_CHAT_CHARS} characters).'}), 400
 
-    # Get user's uploaded documents as context
-    doc_text = get_user_documents_text(user_id)
+    doc_text = get_user_documents_text(g.user_id)
+    with get_db() as db:
+        history = rows_to_list(db.execute(
+            "SELECT role,message FROM chat_history WHERE user_id=? ORDER BY id DESC LIMIT 10",
+            (g.user_id,)).fetchall())
+    history.reverse()
 
-    # Get user profile as context
-    profile_ctx = ''
-    pr = supabase.table('users').select('name,category,state,dob').eq('id', user_id).execute()
-    if pr.data:
-        u = pr.data[0]
-        profile_ctx = f"User profile: Name={u.get('name','')}, Category={u.get('category','')}, State={u.get('state','')}, DOB={u.get('dob','')}"
+    try:
+        response = get_response_with_docs(message=message, lang=lang, doc_text=doc_text,
+                                          profile_context="User profile: " + profile_context(g.user),
+                                          history=history)
+    except Exception as e:
+        print(f"[Chat error] {e}")
+        response = "I'm experiencing high demand right now. Please try again in a moment."
 
-    # Send to Gemini with document context
-    response = get_response_with_docs(
-        message=message,
-        lang=lang,
-        doc_text=doc_text,
-        profile_context=profile_ctx
-    )
-
-    supabase.table('chat_history').insert([
-        {'user_id': user_id, 'role': 'user',  'message': message,  'timestamp': now()},
-        {'user_id': user_id, 'role': 'ai',    'message': response, 'timestamp': now()}
-    ]).execute()
-
+    with get_db() as db:
+        ts = now()
+        db.execute("INSERT INTO chat_history (user_id,role,message,timestamp) VALUES (?,?,?,?)",
+                   (g.user_id, 'user', message, ts))
+        db.execute("INSERT INTO chat_history (user_id,role,message,timestamp) VALUES (?,?,?,?)",
+                   (g.user_id, 'ai', response, ts))
     return jsonify({'response': response})
 
-
 @app.route('/api/chat/history', methods=['GET'])
+@require_user
 def chat_history():
-    user_id = request.args.get('user_id', 'default_user')
-    result  = supabase.table('chat_history').select('role,message,timestamp') \
-                .eq('user_id', user_id).order('id', desc=True).limit(50).execute()
-    return jsonify(list(reversed(result.data)))
+    with get_db() as db:
+        rows = rows_to_list(db.execute(
+            "SELECT role,message,timestamp FROM chat_history WHERE user_id=? ORDER BY id DESC LIMIT 50",
+            (g.user_id,)).fetchall())
+    return jsonify(list(reversed(rows)))
 
-
-# ── Scheme Apply Guide (Gemini-powered) ───────────────────────────────────────
+# ── Scheme Apply Guide ────────────────────────────────────────────────────────
 @app.route('/api/scheme/apply-guide', methods=['POST'])
+@require_user
 def scheme_apply_guide():
-    """Generate a detailed, personalized how-to-apply guide using Gemini."""
-    data        = request.get_json()
-    scheme_name = data.get('scheme_name', '')
-    user_id     = data.get('user_id', 'default_user')
-    lang        = data.get('lang', 'en')
-
+    data        = body()
+    scheme_name = text_field(data, 'scheme_name', limit=200)
+    lang        = text_field(data, 'lang', 'en', limit=5)
     if not scheme_name:
         return jsonify({'error': 'scheme_name required'}), 400
-
-    # Get user context
-    doc_text    = get_user_documents_text(user_id)
-    profile_ctx = ''
-    pr = supabase.table('users').select('name,category,state,dob').eq('id', user_id).execute()
-    if pr.data:
-        u = pr.data[0]
-        profile_ctx = f"Name={u.get('name','')}, Category={u.get('category','')}, State={u.get('state','')}, DOB={u.get('dob','')}"
-
-    # Load scheme details from JSON
-    schemes = load_schemes()
-    scheme  = next((s for s in schemes if s['name'] == scheme_name), None)
+    scheme = next((s for s in load_schemes() if s['name'] == scheme_name), None)
     scheme_details = json.dumps(scheme, ensure_ascii=False) if scheme else scheme_name
-
-    from nlp_engine import get_apply_guide
-    guide = get_apply_guide(
-        scheme_name=scheme_name,
-        scheme_details=scheme_details,
-        profile_context=profile_ctx,
-        doc_text=doc_text,
-        lang=lang
-    )
-
+    guide = get_apply_guide(scheme_name=scheme_name, scheme_details=scheme_details,
+                            profile_context=profile_context(g.user),
+                            doc_text=get_user_documents_text(g.user_id), lang=lang)
     return jsonify({'guide': guide})
-
 
 # ── Eligibility ───────────────────────────────────────────────────────────────
 def get_user_context(user_id):
-    context = {
-        'has_aadhaar': False, 'has_income_cert': False, 'has_caste_cert': False,
-        'has_land_docs': False, 'has_bank_passbook': False, 'has_ration_card': False,
-        'doc_names': [], 'profile': {}
-    }
-    pr = supabase.table('users').select('*').eq('id', user_id).execute()
-    if pr.data:
-        context['profile'] = pr.data[0]
+    ctx = {'has_aadhaar': False, 'has_income_cert': False, 'has_caste_cert': False,
+           'has_land_docs': False, 'has_bank_passbook': False, 'has_ration_card': False,
+           'doc_names': [], 'profile': {}}
+    with get_db() as db:
+        u = row_to_dict(db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+        if u: ctx['profile'] = u
+        docs = rows_to_list(db.execute("SELECT name FROM documents WHERE user_id=?", (user_id,)).fetchall())
+    for d in docs:
+        n = d['name'].lower()
+        ctx['doc_names'].append(d['name'])
+        words = set(re.split(r'[^a-z0-9]+', n))
+        # short keys ('sc', 'st', 'uid', ...) must match a whole word, otherwise
+        # 'scan.pdf' or 'statement.pdf' would count as a caste certificate
+        def has(keys):
+            return any((k in words) if len(k) <= 3 else (k in n) for k in keys)
+        if has(['aadhaar','aadhar','uid']):            ctx['has_aadhaar'] = True
+        if has(['income','salary']):                   ctx['has_income_cert'] = True
+        if has(['caste','community','obc','sc','st']): ctx['has_caste_cert'] = True
+        if has(['land','khasra','khata']):             ctx['has_land_docs'] = True
+        if has(['bank','passbook','account']):         ctx['has_bank_passbook'] = True
+        if has(['ration','bpl','food']):               ctx['has_ration_card'] = True
+    return ctx
 
-    docs = supabase.table('documents').select('name').eq('user_id', user_id).execute()
-    for d in (docs.data or []):
-        name_lower = d['name'].lower()
-        context['doc_names'].append(d['name'])
-        if any(k in name_lower for k in ['aadhaar', 'aadhar', 'uid']):              context['has_aadhaar']       = True
-        if any(k in name_lower for k in ['income', 'salary']):                      context['has_income_cert']   = True
-        if any(k in name_lower for k in ['caste', 'community', 'obc', 'sc', 'st']): context['has_caste_cert']   = True
-        if any(k in name_lower for k in ['land', 'khasra', 'khata']):               context['has_land_docs']     = True
-        if any(k in name_lower for k in ['bank', 'passbook', 'account']):           context['has_bank_passbook'] = True
-        if any(k in name_lower for k in ['ration', 'bpl', 'food']):                 context['has_ration_card']   = True
-    return context
-
+def _to_int(value):
+    return int(float(str(value).replace(',', '').strip()))
 
 @app.route('/api/eligibility', methods=['POST'])
+@require_user
 def check_eligibility():
-    data         = request.get_json()
-    user_id      = data.get('user_id', 'default_user')
-    scheme_focus = data.get('scheme_focus', '')
-
+    data = body()
     try:
-        age      = int(data.get('age', 0))
-        income   = int(data.get('income', 0))
-        category = (data.get('category') or 'General').strip().title()
-        gender   = (data.get('gender') or '').strip().title()
+        age    = _to_int(data.get('age', 0))
+        income = _to_int(data.get('income', 0))
     except (ValueError, TypeError):
-        return jsonify({'error': 'Invalid input'}), 400
-
-    if age <= 0:
+        return jsonify({'error': 'Please enter age and income as numbers'}), 400
+    if not 0 < age < 120:
         return jsonify({'error': 'Please enter a valid age'}), 400
+    if income < 0:
+        return jsonify({'error': 'Income cannot be negative'}), 400
 
-    ctx = get_user_context(user_id)
-
-    if not category or category == 'General':
-        profile_cat = (ctx['profile'].get('category') or 'General').strip().title()
-        if profile_cat: category = profile_cat
-    if not gender:
-        profile_gender = (ctx['profile'].get('gender') or '').strip().title()
-        if profile_gender: gender = profile_gender
-
-    schemes = load_schemes()
-    if scheme_focus == 'financial_education':
-        schemes = [s for s in schemes if s.get('category', '') in FINANCIAL_EDU_CATEGORIES]
+    ctx = get_user_context(g.user_id)
+    # use the category the user entered; fall back to their profile only if it is missing
+    raw_category = str(data.get('category') or '').strip()
+    category = clean_category(raw_category or ctx['profile'].get('category'))
+    gender   = str(data.get('gender') or '').strip().title()
 
     matched = []
-    for scheme in schemes:
+    for scheme in load_schemes():
         if not (scheme['min_age'] <= age <= scheme['max_age']): continue
         if income > scheme['max_income']: continue
-        if category not in [c.title() for c in scheme.get('categories', [])]: continue
-        if 'gender' in scheme and gender and scheme['gender'].title() != gender: continue
+        if category not in [c.title() if c.lower() == 'general' else c.upper()
+                            for c in scheme.get('categories', [])]: continue
+        # gender-specific schemes (e.g. AICTE Pragati) only; '' means open to all
+        scheme_gender = (scheme.get('gender') or '').strip().title()
+        if scheme_gender and gender and scheme_gender != gender: continue
 
         income_ratio = 1 - (income / max(scheme['max_income'], 1))
         base_score   = 70 + income_ratio * 25
@@ -476,12 +688,12 @@ def check_eligibility():
         ready_docs, missing_docs = [], []
         for req_doc in scheme.get('required_docs', []):
             rd   = req_doc.lower()
-            have = (('aadhaar'  in rd and ctx['has_aadhaar'])      or
-                    ('income'   in rd and ctx['has_income_cert'])   or
-                    ('caste'    in rd and ctx['has_caste_cert'])    or
-                    ('land'     in rd and ctx['has_land_docs'])     or
+            have = (('aadhaar' in rd and ctx['has_aadhaar']) or
+                    ('income' in rd and ctx['has_income_cert']) or
+                    ('caste' in rd and ctx['has_caste_cert']) or
+                    ('land' in rd and ctx['has_land_docs']) or
                     (('bank' in rd or 'passbook' in rd) and ctx['has_bank_passbook']) or
-                    ('ration'   in rd and ctx['has_ration_card']))
+                    ('ration' in rd and ctx['has_ration_card']))
             (ready_docs if have else missing_docs).append(req_doc)
 
         matched.append({
@@ -497,399 +709,423 @@ def check_eligibility():
         })
 
     matched.sort(key=lambda x: x['match'], reverse=True)
-    result = {
-        'count': len(matched), 'schemes': matched,
-        'context': {'docs_uploaded': len(ctx['doc_names']), 'doc_names': ctx['doc_names']}
-    }
+    result = {'count': len(matched), 'schemes': matched,
+              'context': {'docs_uploaded': len(ctx['doc_names']), 'doc_names': ctx['doc_names']}}
 
-    supabase.table('eligibility_checks').insert({
-        'user_id': user_id, 'input': json.dumps(data),
-        'result': json.dumps(result), 'timestamp': now()
-    }).execute()
-
+    stored_input = {'age': age, 'income': income, 'category': category, 'gender': gender,
+                    'state': text_field(data, 'state', limit=60)}
+    with get_db() as db:
+        db.execute("INSERT INTO eligibility_checks (user_id,input,result,timestamp) VALUES (?,?,?,?)",
+                   (g.user_id, json.dumps(stored_input), json.dumps({'count': len(matched)}), now()))
     return jsonify(result)
 
-
 # ── Documents ─────────────────────────────────────────────────────────────────
-@app.route('/api/documents', methods=['GET'])
-def get_documents():
-    user_id = request.args.get('user_id', 'default_user')
-    result  = supabase.table('documents').select('*').eq('user_id', user_id) \
-                .order('timestamp', desc=True).execute()
-    return jsonify(result.data or [])
+DOC_PUBLIC_COLS = "id, name, size, status, timestamp, (password_hash != '') AS has_password"
 
+def _public_doc(row):
+    d = dict(row)
+    d['has_password'] = bool(d.get('has_password'))
+    return d
+
+@app.route('/api/documents', methods=['GET'])
+@require_user
+def get_documents():
+    with get_db() as db:
+        rows = db.execute(f"SELECT {DOC_PUBLIC_COLS} FROM documents WHERE user_id=? ORDER BY timestamp DESC",
+                          (g.user_id,)).fetchall()
+    return jsonify([_public_doc(r) for r in rows])
 
 @app.route('/api/documents/upload', methods=['POST'])
+@require_user
 def upload_document():
-    user_id = request.form.get('user_id', 'default_user')
     if 'file' not in request.files:
         return jsonify({'error': 'No file provided'}), 400
     file = request.files['file']
-    if file.filename == '':
-        return jsonify({'error': 'No file selected'}), 400
-    if not allowed_file(file.filename):
-        return jsonify({'error': 'File type not allowed. Use PDF, JPG, PNG'}), 400
+    if not file.filename or not allowed_file(file.filename):
+        return jsonify({'error': 'File type not allowed. Use PDF, JPG or PNG'}), 400
+    ext = file.filename.rsplit('.', 1)[1].lower()
+    if not content_matches_extension(file, ext):
+        return jsonify({'error': f'This file is not a valid {ext.upper()} file.'}), 400
+    doc_password = (request.form.get('doc_password') or '')[:200]
+    if doc_password and len(doc_password) < 4:
+        return jsonify({'error': 'Document password must be at least 4 characters'}), 400
 
+    original = os.path.basename(file.filename)[:150]
     doc_id   = str(uuid.uuid4())
-    filename = secure_filename(f"{doc_id}_{file.filename}")
+    filename = secure_filename(f"{doc_id}_{original}") or f"{doc_id}.{ext}"
     filepath = os.path.join(UPLOAD_FOLDER, filename)
     file.save(filepath)
     size = os.path.getsize(filepath)
     ts   = now()
-
-    # Extract and store text for chatbot context
     extracted_text = extract_text_from_file(filepath)
 
-    supabase.table('documents').insert({
-        'id': doc_id, 'user_id': user_id, 'name': file.filename,
-        'filename': filename, 'size': size, 'status': 'pending',
-        'timestamp': ts,
-        'extracted_text': extracted_text[:5000] if extracted_text else ''
-    }).execute()
+    with get_db() as db:
+        db.execute("INSERT INTO documents (id,user_id,name,filename,size,status,timestamp,extracted_text,"
+                   "password_hash,text_checked) VALUES (?,?,?,?,?,?,?,?,?,1)",
+                   (doc_id, g.user_id, original, filename, size, 'pending', ts, extracted_text[:5000],
+                    hash_password(doc_password) if doc_password else ''))
+    return jsonify({'id': doc_id, 'name': original, 'size': size, 'status': 'pending',
+                    'timestamp': ts, 'has_text': bool(extracted_text), 'has_password': bool(doc_password)})
 
-    return jsonify({
-        'id': doc_id, 'name': file.filename,
-        'size': f"{round(size/1024)} KB", 'status': 'pending', 'timestamp': ts,
-        'has_text': bool(extracted_text)
-    })
-
+def _own_document(db, doc_id):
+    return row_to_dict(db.execute("SELECT * FROM documents WHERE id=? AND user_id=?",
+                                  (doc_id, g.user_id)).fetchone())
 
 @app.route('/api/documents/<doc_id>', methods=['DELETE'])
+@require_user
 def delete_document(doc_id):
-    result = supabase.table('documents').select('filename').eq('id', doc_id).execute()
-    if not result.data:
-        return jsonify({'error': 'Document not found'}), 404
-    filepath = os.path.join(UPLOAD_FOLDER, result.data[0]['filename'])
-    if os.path.exists(filepath):
-        os.remove(filepath)
-    supabase.table('documents').delete().eq('id', doc_id).execute()
+    with get_db() as db:
+        row = _own_document(db, doc_id)
+        if not row:
+            return jsonify({'error': 'Document not found'}), 404
+        filepath = os.path.join(UPLOAD_FOLDER, row['filename'])
+        if os.path.exists(filepath):
+            os.remove(filepath)
+        db.execute("DELETE FROM documents WHERE id=?", (doc_id,))
     return jsonify({'success': True})
 
+@app.route('/api/documents/<doc_id>/unlock', methods=['POST'])
+@require_user
+def unlock_document(doc_id):
+    """Checks the document password (if any) and returns a short-lived view link token."""
+    key = f"doc:{g.user_id}:{doc_id}"
+    if too_many_attempts(key):
+        return jsonify({'error': 'Too many wrong passwords. Try again in 10 minutes.'}), 429
+    with get_db() as db:
+        row = _own_document(db, doc_id)
+    if not row:
+        return jsonify({'error': 'Document not found'}), 404
+    if row.get('password_hash'):
+        password = str(body().get('password') or '')
+        if not check_password_hash(row['password_hash'], password):
+            record_failure(key)
+            return jsonify({'error': 'Incorrect password. Try again.'}), 401
+    clear_failures(key)
+    return jsonify({'view_token': _doc_signer.dumps({'doc': doc_id})})
+
+def _send_document(row):
+    filepath = os.path.join(UPLOAD_FOLDER, row['filename'])
+    if not os.path.exists(filepath):
+        return jsonify({'error': 'File not found on disk'}), 404
+    mimetype = mimetypes.guess_type(row['name'])[0] or 'application/octet-stream'
+    as_attachment = request.args.get('download') == '1'
+    return send_file(filepath, mimetype=mimetype, as_attachment=as_attachment, download_name=row['name'])
+
+@app.route('/api/documents/<doc_id>/view', methods=['GET'])
+def view_document(doc_id):
+    # <iframe>/<img> can't send headers, so viewing uses a signed, short-lived link
+    try:
+        payload = _doc_signer.loads(request.args.get('vt', ''), max_age=DOC_VIEW_MINUTES * 60)
+    except (BadSignature, SignatureExpired):
+        return jsonify({'error': 'This view link has expired. Open the document again.'}), 403
+    if payload.get('doc') != doc_id:
+        return jsonify({'error': 'Invalid view link'}), 403
+    with get_db() as db:
+        row = row_to_dict(db.execute("SELECT filename,name FROM documents WHERE id=?", (doc_id,)).fetchone())
+    if not row:
+        return jsonify({'error': 'Document not found'}), 404
+    return _send_document(row)
 
 # ── Dashboard Stats ───────────────────────────────────────────────────────────
 @app.route('/api/dashboard/stats', methods=['GET'])
+@require_user
 def dashboard_stats():
-    user_id = request.args.get('user_id', 'default_user')
+    uid = g.user_id
+    with get_db() as db:
+        queries_solved = db.execute(
+            "SELECT COUNT(*) FROM chat_history WHERE user_id=? AND role='user'", (uid,)).fetchone()[0]
+        docs_stored = db.execute("SELECT COUNT(*) FROM documents WHERE user_id=?", (uid,)).fetchone()[0]
+        docs_verified = db.execute(
+            "SELECT COUNT(*) FROM documents WHERE user_id=? AND status='verified'", (uid,)).fetchone()[0]
+        eligibility_checks = db.execute(
+            "SELECT COUNT(*) FROM eligibility_checks WHERE user_id=?", (uid,)).fetchone()[0]
+        last_elig = db.execute(
+            "SELECT result FROM eligibility_checks WHERE user_id=? ORDER BY id DESC LIMIT 1", (uid,)).fetchone()
+        try:
+            schemes_matched = json.loads(last_elig[0]).get('count', 0) if last_elig else 0
+        except (ValueError, TypeError):
+            schemes_matched = 0
 
-    chat_rows = supabase.table('chat_history').select('role,timestamp') \
-                    .eq('user_id', user_id).execute().data or []
-    queries_solved = sum(1 for r in chat_rows if r['role'] == 'user')
+        weekly, weekly_days = [], []
+        for i in range(6, -1, -1):
+            day = (datetime.now() - timedelta(days=i)).strftime('%Y-%m-%d')
+            count = db.execute(
+                "SELECT COUNT(*) FROM chat_history WHERE user_id=? AND role='user' AND timestamp LIKE ?",
+                (uid, f"{day}%")).fetchone()[0]
+            weekly.append(count)
+            weekly_days.append(day)
 
-    docs = supabase.table('documents').select('status').eq('user_id', user_id).execute().data or []
-    docs_stored   = len(docs)
-    docs_verified = sum(1 for d in docs if d['status'] == 'verified')
-
-    elig_rows = supabase.table('eligibility_checks').select('result') \
-                    .eq('user_id', user_id).order('id', desc=True).execute().data or []
-    eligibility_checks = len(elig_rows)
-    schemes_matched    = json.loads(elig_rows[0]['result'])['count'] if elig_rows else 0
-
-    weekly = []
-    for i in range(6, -1, -1):
-        day   = (datetime.now() - timedelta(days=i)).strftime('%Y-%m-%d')
-        count = sum(1 for r in chat_rows if r['role'] == 'user' and r['timestamp'].startswith(day))
-        weekly.append(count)
-
-    return jsonify({
-        'queries_solved': queries_solved, 'docs_stored': docs_stored,
-        'docs_verified': docs_verified, 'schemes_matched': schemes_matched,
-        'eligibility_checks': eligibility_checks, 'weekly_activity': weekly
-    })
-
+    return jsonify({'queries_solved': queries_solved, 'docs_stored': docs_stored,
+                    'docs_verified': docs_verified, 'schemes_matched': schemes_matched,
+                    'eligibility_checks': eligibility_checks,
+                    'weekly_activity': weekly, 'weekly_days': weekly_days})
 
 # ── Schemes ───────────────────────────────────────────────────────────────────
 @app.route('/api/schemes', methods=['GET'])
 def get_schemes():
     category = request.args.get('category')
-    focus    = request.args.get('focus')
     search   = request.args.get('search', '').lower().strip()
     schemes  = load_schemes()
     if category:
         schemes = [s for s in schemes if s['category'] == category]
-    if focus == 'financial_education':
-        schemes = [s for s in schemes if s.get('category', '') in FINANCIAL_EDU_CATEGORIES]
     if search:
         schemes = [s for s in schemes if
-                   search in s['name'].lower() or
-                   search in s.get('description', '').lower() or
-                   search in s.get('benefit', '').lower() or
-                   search in s.get('category', '').lower()]
+                   search in s['name'].lower() or search in s.get('description','').lower() or
+                   search in s.get('benefit','').lower() or search in s.get('category','').lower()]
     return jsonify(schemes)
-
 
 @app.route('/api/scheme/compare', methods=['POST'])
 def compare_schemes():
-    """Compare multiple schemes using Gemini."""
-    data         = request.get_json()
-    scheme_names = data.get('scheme_names', [])
-    lang         = data.get('lang', 'en')
-
-    if not scheme_names or len(scheme_names) < 2:
+    data         = body()
+    scheme_names = [str(n)[:200] for n in (data.get('scheme_names') or [])][:4]
+    lang         = text_field(data, 'lang', 'en', limit=5)
+    if len(scheme_names) < 2:
         return jsonify({'error': 'Provide at least 2 scheme names to compare'}), 400
-
-    from nlp_engine import get_scheme_comparison
-    comparison = get_scheme_comparison(scheme_names, lang)
-    return jsonify({'comparison': comparison})
-
+    return jsonify({'comparison': get_scheme_comparison(scheme_names, lang)})
 
 @app.route('/api/scheme/details/<path:scheme_name>', methods=['GET'])
 def get_scheme_details(scheme_name):
-    """Get full details of a single scheme by name."""
     schemes = load_schemes()
     scheme  = next((s for s in schemes if s['name'].lower() == scheme_name.lower()), None)
     if not scheme:
-        # Try partial match
         scheme = next((s for s in schemes if scheme_name.lower() in s['name'].lower()), None)
     if not scheme:
         return jsonify({'error': 'Scheme not found'}), 404
     return jsonify(scheme)
 
-
 @app.route('/api/health', methods=['GET'])
 def health():
-    return jsonify({'status': 'ok', 'service': 'CivicAI Backend (Supabase)', 'schemes': len(load_schemes())})
+    from nlp_engine import OPENROUTER_API_KEY
+    return jsonify({'status': 'ok', 'service': 'CivicAI Backend (SQLite)',
+                    'schemes': len(load_schemes()), 'ai_configured': bool(OPENROUTER_API_KEY)})
 
+# ── Saved Schemes ─────────────────────────────────────────────────────────────
+@app.route('/api/saved-schemes', methods=['GET'])
+@require_user
+def get_saved_schemes():
+    with get_db() as db:
+        rows = rows_to_list(db.execute(
+            "SELECT * FROM saved_schemes WHERE user_id=? ORDER BY saved_at DESC", (g.user_id,)).fetchall())
+    return jsonify(rows)
+
+@app.route('/api/saved-schemes', methods=['POST'])
+@require_user
+def save_scheme():
+    scheme = body().get('scheme') or {}
+    if not isinstance(scheme, dict) or not scheme.get('name'):
+        return jsonify({'error': 'scheme required'}), 400
+    name = str(scheme['name'])[:200]
+    with get_db() as db:
+        if db.execute("SELECT id FROM saved_schemes WHERE user_id=? AND scheme_name=?",
+                      (g.user_id, name)).fetchone():
+            return jsonify({'success': True, 'already_saved': True})
+        db.execute("INSERT INTO saved_schemes (id,user_id,scheme_name,scheme_data,saved_at) VALUES (?,?,?,?,?)",
+                   (str(uuid.uuid4()), g.user_id, name, json.dumps(scheme)[:20000], now()))
+    return jsonify({'success': True, 'already_saved': False})
+
+@app.route('/api/saved-schemes/<path:scheme_name>', methods=['DELETE'])
+@require_user
+def unsave_scheme(scheme_name):
+    with get_db() as db:
+        db.execute("DELETE FROM saved_schemes WHERE user_id=? AND scheme_name=?", (g.user_id, scheme_name))
+    return jsonify({'success': True})
+
+# ── Notifications ─────────────────────────────────────────────────────────────
+# Each deadline notification is sent during its month (see _send_daily_notifications)
+SCHEME_DEADLINES = [
+    {'scheme': 'NSP Scholarship', 'month': 'October',
+     'msg': 'NSP scholarship applications usually close on October 31. Apply at scholarships.gov.in'},
+    {'scheme': 'PM Scholarship (PMSS)', 'month': 'November',
+     'msg': 'PMSS scholarship window is open. Apply at ksb.gov.in before November 15'},
+]
+
+WELCOME_NOTIFICATIONS = [
+    ('tip', 'Complete Your Profile',
+     'Add your date of birth and state to get more accurate scheme recommendations.'),
+    ('tip', 'Upload Documents',
+     'Upload Aadhaar, income certificate and bank passbook to boost your eligibility score.'),
+    ('scheme', 'Explore Schemes',
+     'Run the Eligibility Checker to see which of the 23 schemes you qualify for.'),
+]
+
+def _add_deadline_notifications(db, user_id):
+    month = datetime.now().strftime('%B')
+    for dn in SCHEME_DEADLINES:
+        if dn['month'] != month:
+            continue
+        title = f"Deadline: {dn['scheme']}"
+        if db.execute("SELECT id FROM notifications WHERE user_id=? AND title=? AND created_at LIKE ?",
+                      (user_id, title, f"{datetime.now():%Y}%")).fetchone():
+            continue
+        db.execute("INSERT INTO notifications (id,user_id,type,title,message,read,created_at) "
+                   "VALUES (?,?,?,?,?,0,?)", (str(uuid.uuid4()), user_id, 'deadline', title, dn['msg'], now()))
+
+@app.route('/api/notifications', methods=['GET'])
+@require_user
+def get_notifications():
+    with get_db() as db:
+        if not db.execute("SELECT 1 FROM notifications WHERE user_id=? LIMIT 1", (g.user_id,)).fetchone():
+            db.executemany(
+                "INSERT INTO notifications (id,user_id,type,title,message,read,created_at) VALUES (?,?,?,?,?,0,?)",
+                [(str(uuid.uuid4()), g.user_id, t, title, msg, now()) for t, title, msg in WELCOME_NOTIFICATIONS])
+            _add_deadline_notifications(db, g.user_id)
+        rows = rows_to_list(db.execute(
+            "SELECT id,type,title,message,read,created_at FROM notifications WHERE user_id=? "
+            "ORDER BY created_at DESC LIMIT 20", (g.user_id,)).fetchall())
+    for r in rows:
+        r['read'] = bool(r['read'])
+    return jsonify(rows)
+
+@app.route('/api/notifications/<notif_id>/read', methods=['PUT'])
+@require_user
+def mark_notification_read(notif_id):
+    with get_db() as db:
+        db.execute("UPDATE notifications SET read=1 WHERE id=? AND user_id=?", (notif_id, g.user_id))
+    return jsonify({'success': True})
+
+@app.route('/api/notifications/read-all', methods=['PUT'])
+@require_user
+def mark_all_notifications_read():
+    with get_db() as db:
+        db.execute("UPDATE notifications SET read=1 WHERE user_id=?", (g.user_id,))
+    return jsonify({'success': True})
 
 # ── Admin ─────────────────────────────────────────────────────────────────────
-_ADMIN_RAW_PASSWORD = "civicai2026"
-_ADMIN_RAW_USERNAME = "admin"
-_ADMIN_PW_HASH      = generate_password_hash(_ADMIN_RAW_PASSWORD, method='pbkdf2:sha256', salt_length=16)
-ADMIN_SECRET        = "civicai_admin_2026"
-
-def verify_admin(req):
-    return req.headers.get('X-Admin-Token', '') == ADMIN_SECRET
-
 @app.route('/api/admin/login', methods=['POST'])
 def admin_login():
-    data     = request.get_json()
-    username = (data.get('username') or '').strip()
-    password = (data.get('password') or '').strip()
-    if username == _ADMIN_RAW_USERNAME and check_password_hash(_ADMIN_PW_HASH, password):
-        return jsonify({'success': True, 'token': ADMIN_SECRET})
+    data = body()
+    username = text_field(data, 'username', limit=100)
+    password = text_field(data, 'password', limit=200)
+    key = f"admin:{client_ip()}"
+    if too_many_attempts(key):
+        return jsonify({'success': False, 'error': 'Too many failed attempts. Try again in 10 minutes.'}), 429
+    if hmac.compare_digest(username, _ADMIN_USERNAME) and check_password_hash(_ADMIN_PW_HASH, password):
+        clear_failures(key)
+        return jsonify({'success': True, 'token': _admin_signer.dumps({'admin': username})})
+    record_failure(key)
     return jsonify({'success': False, 'error': 'Invalid credentials'}), 401
 
 @app.route('/api/admin/stats', methods=['GET'])
+@require_admin
 def admin_stats():
-    if not verify_admin(request): return jsonify({'error': 'Unauthorized'}), 401
-    users = supabase.table('users').select('id', count='exact').execute()
-    chats = supabase.table('chat_history').select('id', count='exact').execute()
-    docs  = supabase.table('documents').select('id', count='exact').execute()
-    elig  = supabase.table('eligibility_checks').select('id', count='exact').execute()
-    return jsonify({'total_users': users.count or 0, 'total_chats': chats.count or 0,
-                    'total_docs': docs.count or 0, 'total_elig': elig.count or 0})
+    with get_db() as db:
+        total_users = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        total_chats = db.execute("SELECT COUNT(*) FROM chat_history").fetchone()[0]
+        total_docs  = db.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        total_elig  = db.execute("SELECT COUNT(*) FROM eligibility_checks").fetchone()[0]
+    return jsonify({'total_users': total_users, 'total_chats': total_chats,
+                    'total_docs': total_docs, 'total_elig': total_elig})
 
 @app.route('/api/admin/users', methods=['GET'])
+@require_admin
 def admin_users():
-    if not verify_admin(request): return jsonify({'error': 'Unauthorized'}), 401
-    result = supabase.table('users').select('id,name,email,phone,state,category,dob,created_at') \
-                .order('created_at', desc=True).execute()
-    return jsonify(result.data or [])
+    with get_db() as db:
+        rows = rows_to_list(db.execute(
+            "SELECT id,name,email,phone,state,category,dob,created_at FROM users ORDER BY created_at DESC"
+        ).fetchall())
+    return jsonify(rows)
 
 @app.route('/api/admin/users/<user_id>', methods=['DELETE'])
+@require_admin
 def admin_delete_user(user_id):
-    if not verify_admin(request): return jsonify({'error': 'Unauthorized'}), 401
-    supabase.table('chat_history').delete().eq('user_id', user_id).execute()
-    supabase.table('eligibility_checks').delete().eq('user_id', user_id).execute()
-    supabase.table('documents').delete().eq('user_id', user_id).execute()
-    supabase.table('users').delete().eq('id', user_id).execute()
+    with get_db() as db:
+        delete_user_data(db, user_id)
     return jsonify({'success': True})
 
 @app.route('/api/admin/chats', methods=['GET'])
+@require_admin
 def admin_chats():
-    if not verify_admin(request): return jsonify({'error': 'Unauthorized'}), 401
     user_id = request.args.get('user_id')
-    q = supabase.table('chat_history').select('id,user_id,role,message,timestamp').order('id', desc=True).limit(200)
-    if user_id: q = q.eq('user_id', user_id)
-    return jsonify(q.execute().data or [])
+    with get_db() as db:
+        if user_id:
+            rows = rows_to_list(db.execute(
+                "SELECT id,user_id,role,message,timestamp FROM chat_history WHERE user_id=? ORDER BY id DESC LIMIT 200",
+                (user_id,)).fetchall())
+        else:
+            rows = rows_to_list(db.execute(
+                "SELECT id,user_id,role,message,timestamp FROM chat_history ORDER BY id DESC LIMIT 200"
+            ).fetchall())
+    return jsonify(rows)
 
 @app.route('/api/admin/documents', methods=['GET'])
+@require_admin
 def admin_documents():
-    if not verify_admin(request): return jsonify({'error': 'Unauthorized'}), 401
-    result = supabase.table('documents').select('*').order('timestamp', desc=True).execute()
-    return jsonify(result.data or [])
+    with get_db() as db:
+        rows = db.execute(f"SELECT {DOC_PUBLIC_COLS}, user_id FROM documents ORDER BY timestamp DESC").fetchall()
+    return jsonify([_public_doc(r) for r in rows])
+
+@app.route('/api/admin/documents/<doc_id>/view', methods=['GET'])
+@require_admin
+def admin_view_document(doc_id):
+    with get_db() as db:
+        row = row_to_dict(db.execute("SELECT filename,name FROM documents WHERE id=?", (doc_id,)).fetchone())
+    if not row:
+        return jsonify({'error': 'Document not found'}), 404
+    return _send_document(row)
 
 @app.route('/api/admin/documents/<doc_id>/verify', methods=['PUT'])
+@require_admin
 def admin_verify_document(doc_id):
-    if not verify_admin(request): return jsonify({'error': 'Unauthorized'}), 401
-    supabase.table('documents').update({'status': 'verified'}).eq('id', doc_id).execute()
+    with get_db() as db:
+        db.execute("UPDATE documents SET status='verified' WHERE id=?", (doc_id,))
     return jsonify({'success': True})
 
 @app.route('/api/admin/eligibility', methods=['GET'])
+@require_admin
 def admin_eligibility():
-    if not verify_admin(request): return jsonify({'error': 'Unauthorized'}), 401
-    result = supabase.table('eligibility_checks').select('id,user_id,input,timestamp') \
-                .order('id', desc=True).limit(100).execute()
-    rows = []
-    for r in (result.data or []):
-        inp = json.loads(r['input']) if r['input'] else {}
-        rows.append({'id': r['id'], 'user_id': r['user_id'], 'timestamp': r['timestamp'],
-                     'age': inp.get('age'), 'income': inp.get('income'),
-                     'category': inp.get('category'), 'state': inp.get('state')})
-    return jsonify(rows)
+    with get_db() as db:
+        rows = rows_to_list(db.execute(
+            "SELECT id,user_id,input,timestamp FROM eligibility_checks ORDER BY id DESC LIMIT 100"
+        ).fetchall())
+    result = []
+    for r in rows:
+        try:
+            inp = json.loads(r['input']) if r['input'] else {}
+        except ValueError:
+            inp = {}
+        result.append({'id': r['id'], 'user_id': r['user_id'], 'timestamp': r['timestamp'],
+                       'age': inp.get('age'), 'income': inp.get('income'),
+                       'category': inp.get('category'), 'state': inp.get('state')})
+    return jsonify(result)
 
-
-# ── Document View (serve file for preview) ───────────────────────────────────
-@app.route('/api/documents/<doc_id>/view', methods=['GET'])
-def view_document(doc_id):
-    result = supabase.table('documents').select('filename,name').eq('id', doc_id).execute()
-    if not result.data:
-        return jsonify({'error': 'Document not found'}), 404
-    filepath = os.path.join(UPLOAD_FOLDER, result.data[0]['filename'])
-    if not os.path.exists(filepath):
-        return jsonify({'error': 'File not found on disk'}), 404
-    return send_file(filepath, as_attachment=False)
-
-
-# ── Saved / Bookmarked Schemes ───────────────────────────────────────────────
-@app.route('/api/saved-schemes', methods=['GET'])
-def get_saved_schemes():
-    user_id = request.args.get('user_id', '')
-    if not user_id:
-        return jsonify({'error': 'user_id required'}), 400
-    result = supabase.table('saved_schemes').select('*') \
-                .eq('user_id', user_id).order('saved_at', desc=True).execute()
-    return jsonify(result.data or [])
-
-
-@app.route('/api/saved-schemes', methods=['POST'])
-def save_scheme():
-    data    = request.get_json()
-    user_id = (data.get('user_id') or '').strip()
-    scheme  = data.get('scheme', {})
-    if not user_id or not scheme:
-        return jsonify({'error': 'user_id and scheme required'}), 400
-
-    # Check if already saved
-    existing = supabase.table('saved_schemes') \
-                  .select('id').eq('user_id', user_id) \
-                  .eq('scheme_name', scheme.get('name', '')).execute()
-    if existing.data:
-        return jsonify({'success': True, 'already_saved': True})
-
-    supabase.table('saved_schemes').insert({
-        'id':          str(uuid.uuid4()),
-        'user_id':     user_id,
-        'scheme_name': scheme.get('name', ''),
-        'scheme_data': json.dumps(scheme),
-        'saved_at':    now()
-    }).execute()
-    return jsonify({'success': True, 'already_saved': False})
-
-
-@app.route('/api/saved-schemes/<scheme_name>', methods=['DELETE'])
-def unsave_scheme(scheme_name):
-    user_id = request.args.get('user_id', '')
-    if not user_id:
-        return jsonify({'error': 'user_id required'}), 400
-    supabase.table('saved_schemes') \
-        .delete().eq('user_id', user_id).eq('scheme_name', scheme_name).execute()
-    return jsonify({'success': True})
-
-
-# ── Notifications ─────────────────────────────────────────────────────────────
-SCHEME_DEADLINES = [
-    {'scheme': 'National Scholarship Portal (NSP)',      'deadline': 'October 31', 'days_before': 30, 'msg': 'NSP scholarship applications close October 31. Apply now at scholarships.gov.in'},
-    {'scheme': 'PM Scholarship Scheme (PMSS)',           'deadline': 'November 15', 'days_before': 30, 'msg': 'PMSS scholarship window opens. Apply at ksb.gov.in before November 15'},
-    {'scheme': 'PM Fasal Bima Yojana',                   'deadline': 'Kharif Season', 'days_before': 15, 'msg': 'Enroll in PM Fasal Bima Yojana before the Kharif season deadline'},
-    {'scheme': 'Atal Pension Yojana',                    'deadline': 'Year-round', 'days_before': 0,  'msg': 'Atal Pension Yojana — enroll any time before age 40 at your bank'},
-    {'scheme': 'PM Mudra Yojana',                        'deadline': 'Year-round', 'days_before': 0,  'msg': 'PM Mudra Yojana loans are available year-round. Visit any bank or mudra.org.in'},
-]
-
-@app.route('/api/notifications', methods=['GET'])
-def get_notifications():
-    user_id = request.args.get('user_id', '')
-    if not user_id:
-        return jsonify({'error': 'user_id required'}), 400
-
-    # Fetch stored notifications for this user
-    result = supabase.table('notifications').select('*') \
-                .eq('user_id', user_id).order('created_at', desc=True).limit(20).execute()
-    notifs = result.data or []
-
-    # Auto-generate system notifications if none exist yet
-    if not notifs:
-        system_notifs = [
-            {'id': str(uuid.uuid4()), 'user_id': user_id, 'type': 'deadline',
-             'title': 'NSP Scholarship Deadline',
-             'message': 'NSP scholarship applications close October 31. Apply at scholarships.gov.in',
-             'read': False, 'created_at': now()},
-            {'id': str(uuid.uuid4()), 'user_id': user_id, 'type': 'tip',
-             'title': 'Complete Your Profile',
-             'message': 'Add your date of birth and state to get more accurate scheme recommendations.',
-             'read': False, 'created_at': now()},
-            {'id': str(uuid.uuid4()), 'user_id': user_id, 'type': 'tip',
-             'title': 'Upload Documents',
-             'message': 'Upload Aadhaar, income certificate and bank passbook to boost your eligibility score.',
-             'read': False, 'created_at': now()},
-            {'id': str(uuid.uuid4()), 'user_id': user_id, 'type': 'scheme',
-             'title': 'New Scheme Available',
-             'message': 'PM SVANidhi Street Vendor Loan offers up to ₹50,000. Check if you qualify.',
-             'read': False, 'created_at': now()},
-        ]
-        supabase.table('notifications').insert(system_notifs).execute()
-        notifs = system_notifs
-
-    return jsonify(notifs)
-
-
-@app.route('/api/notifications/<notif_id>/read', methods=['PUT'])
-def mark_notification_read(notif_id):
-    supabase.table('notifications').update({'read': True}).eq('id', notif_id).execute()
-    return jsonify({'success': True})
-
-
-@app.route('/api/notifications/read-all', methods=['PUT'])
-def mark_all_notifications_read():
-    user_id = request.args.get('user_id', '')
-    if not user_id:
-        return jsonify({'error': 'user_id required'}), 400
-    supabase.table('notifications').update({'read': True}).eq('user_id', user_id).execute()
-    return jsonify({'success': True})
-
-
-# ── Admin analytics ───────────────────────────────────────────────────────────
 @app.route('/api/admin/analytics', methods=['GET'])
+@require_admin
 def admin_analytics():
-    if not verify_admin(request): return jsonify({'error': 'Unauthorized'}), 401
+    with get_db() as db:
+        daily_regs, daily_chats = [], []
+        for i in range(6, -1, -1):
+            day = (datetime.now() - timedelta(days=i)).strftime('%Y-%m-%d')
+            daily_regs.append({'day': day, 'count': db.execute(
+                "SELECT COUNT(*) FROM users WHERE created_at LIKE ?", (f"{day}%",)).fetchone()[0]})
+            daily_chats.append({'day': day, 'count': db.execute(
+                "SELECT COUNT(*) FROM chat_history WHERE role='user' AND timestamp LIKE ?",
+                (f"{day}%",)).fetchone()[0]})
+        cat_counts = {(r[0] or 'General'): r[1] for r in db.execute(
+            "SELECT category, COUNT(*) FROM users GROUP BY category").fetchall()}
+        top_states = db.execute(
+            "SELECT state, COUNT(*) c FROM users WHERE state != '' GROUP BY state ORDER BY c DESC LIMIT 5"
+        ).fetchall()
 
-    # User registrations over last 7 days
-    users_all = supabase.table('users').select('created_at').execute().data or []
-    daily_regs = []
-    for i in range(6, -1, -1):
-        day   = (datetime.now() - timedelta(days=i)).strftime('%Y-%m-%d')
-        count = sum(1 for u in users_all if (u.get('created_at') or '').startswith(day))
-        daily_regs.append({'day': day, 'count': count})
+    return jsonify({'daily_registrations': daily_regs, 'category_distribution': cat_counts,
+                    'top_states': [{'state': s, 'count': c} for s, c in top_states],
+                    'daily_chats': daily_chats})
 
-    # Top categories among users
-    users_with_cat = supabase.table('users').select('category').execute().data or []
-    cat_counts = {}
-    for u in users_with_cat:
-        c = u.get('category', 'General') or 'General'
-        cat_counts[c] = cat_counts.get(c, 0) + 1
+# ── APScheduler ───────────────────────────────────────────────────────────────
+def _send_daily_notifications():
+    try:
+        with get_db() as db:
+            for user in db.execute("SELECT id FROM users").fetchall():
+                _add_deadline_notifications(db, user['id'])
+        print(f"[Scheduler] Deadline notifications checked at {now()}")
+    except Exception as e:
+        print(f"[Scheduler error] {e}")
 
-    # Top states
-    users_with_state = supabase.table('users').select('state').execute().data or []
-    state_counts = {}
-    for u in users_with_state:
-        s = u.get('state', '') or 'Unknown'
-        if s: state_counts[s] = state_counts.get(s, 0) + 1
-    top_states = sorted(state_counts.items(), key=lambda x: x[1], reverse=True)[:5]
-
-    # Chat volume over last 7 days
-    chats_all = supabase.table('chat_history').select('timestamp,role').execute().data or []
-    daily_chats = []
-    for i in range(6, -1, -1):
-        day   = (datetime.now() - timedelta(days=i)).strftime('%Y-%m-%d')
-        count = sum(1 for c in chats_all if c.get('role') == 'user' and (c.get('timestamp') or '').startswith(day))
-        daily_chats.append({'day': day, 'count': count})
-
-    return jsonify({
-        'daily_registrations': daily_regs,
-        'category_distribution': cat_counts,
-        'top_states': [{'state': s, 'count': c} for s, c in top_states],
-        'daily_chats': daily_chats,
-    })
-
+if _scheduler_available:
+    _scheduler = BackgroundScheduler()
+    _scheduler.add_job(_send_daily_notifications, 'cron', hour=8, minute=0)
+    _scheduler.start()
+    print("[Scheduler] APScheduler started - daily notifications at 08:00")
+    _send_daily_notifications()
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    app.run(host='127.0.0.1', port=5000, debug=False, use_reloader=False, threaded=True)

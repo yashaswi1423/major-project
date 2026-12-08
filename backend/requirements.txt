@@ -1,10 +1,11 @@
-flask==3.0.3
-flask-cors==4.0.1
-werkzeug==3.0.3
-supabase==2.31.0
-nltk==3.8.1
-PyPDF2==3.0.1
-Pillow==10.3.0
-pytesseract==0.3.10
-google-generativeai==0.8.3
-APScheduler==3.10.4
+flask>=3.0.3
+flask-cors>=4.0.1
+werkzeug>=3.0.3
+PyPDF2>=3.0.1
+Pillow>=10.3.0
+requests>=2.31.0
+APScheduler>=3.10.4,<4
+python-dotenv>=1.0.1
+# Optional: image OCR for uploaded JPG/PNG documents.
+# Also needs the Tesseract program installed (https://github.com/UB-Mannheim/tesseract/wiki)
+pytesseract>=0.3.10

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Bell, BellDot, X, CheckCheck, Clock, Bookmark, Info } from 'lucide-react'
+import { apiFetch } from '../api'
 
 // No purple. 'tip' type uses slate.
 const TYPE_CONFIG = {
@@ -14,25 +15,32 @@ export default function Notifications({ user }) {
   const [loading, setLoading] = useState(true)
   const [open,    setOpen]    = useState(false)
 
-  const uid         = user?.user_id || 'default_user'
+  const uid         = user?.user_id
   const unreadCount = notifs.filter(n => !n.read).length
 
+  // Initial fetch + poll every 60 seconds for new notifications
   useEffect(() => {
-    fetch(`/api/notifications?user_id=${uid}`)
-      .then(r => r.json())
-      .then(data => { if (Array.isArray(data)) setNotifs(data) })
-      .catch(() => {})
-      .finally(() => setLoading(false))
-  }, [])
+    let cancelled = false
+    const fetchNotifs = () => {
+      apiFetch('/api/notifications')
+        .then(r => r.json())
+        .then(data => { if (!cancelled && Array.isArray(data)) setNotifs(data) })
+        .catch(() => {})
+        .finally(() => { if (!cancelled) setLoading(false) })
+    }
+    fetchNotifs()
+    const interval = setInterval(fetchNotifs, 60000)
+    return () => { cancelled = true; clearInterval(interval) }
+  }, [uid])
 
   const markRead = async (id) => {
     setNotifs(prev => prev.map(n => n.id === id ? { ...n, read: true } : n))
-    try { await fetch(`/api/notifications/${id}/read`, { method: 'PUT' }) } catch { /* ignore */ }
+    try { await apiFetch(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'PUT' }) } catch { /* ignore */ }
   }
 
   const markAllRead = async () => {
     setNotifs(prev => prev.map(n => ({ ...n, read: true })))
-    try { await fetch(`/api/notifications/read-all?user_id=${uid}`, { method: 'PUT' }) } catch { /* ignore */ }
+    try { await apiFetch('/api/notifications/read-all', { method: 'PUT' }) } catch { /* ignore */ }
   }
 
   return (

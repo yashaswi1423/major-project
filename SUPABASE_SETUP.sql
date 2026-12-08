@@ -1,3 +1,7 @@
+-- LEGACY FILE - NOT USED.
+-- CivicAI now uses a local SQLite database; backend/app.py creates and migrates
+-- all tables automatically on startup. Kept only for reference.
+--
 -- Run these in Supabase SQL Editor to create tables needed for new features
 
 -- 1. Saved / Bookmarked Schemes

@@ -2,31 +2,44 @@ import { useEffect, useState } from 'react'
 import {
   MessageSquare, FileText, TrendingUp, ArrowUpRight,
   Zap, Clock, CheckCircle, GraduationCap, IndianRupee,
-  Heart, Home, Activity, BookOpen
+  Shield, Wrench, Activity, BookOpen
 } from 'lucide-react'
 import { useLang } from '../i18n/LanguageContext'
+import { apiFetch } from '../api'
 
-const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-// No purple, no fake Star metrics — real scheme data only
+// Labels for the last 7 days (oldest first, today last) — matches the backend's weekly_activity
+function lastSevenDayLabels(isoDays) {
+  if (Array.isArray(isoDays) && isoDays.length === 7) {
+    return isoDays.map(d => DAY_NAMES[new Date(`${d}T00:00:00`).getDay()])
+  }
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date()
+    d.setDate(d.getDate() - (6 - i))
+    return DAY_NAMES[d.getDay()]
+  })
+}
+
+// Schemes that are part of CivicAI's 23-scheme database
 const QUICK_SCHEMES = [
-  { name: 'PM Mudra Yojana',          benefit: 'Collateral-free loan up to ₹10 lakh', icon: IndianRupee,  color: 'text-amber-400',   bg: 'bg-amber-500/10'   },
-  { name: 'National Scholarship (NSP)',benefit: 'Up to ₹50,000/year for students',     icon: GraduationCap,color: 'text-blue-400',    bg: 'bg-blue-500/10'    },
-  { name: 'Ayushman Bharat (PMJAY)',   benefit: '₹5 lakh health cover per family/year',icon: Heart,        color: 'text-rose-400',    bg: 'bg-rose-500/10'    },
-  { name: 'PM Awas Yojana (Urban)',    benefit: 'Interest subsidy up to ₹2.5 lakh',    icon: Home,         color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
+  { name: 'PM Mudra Yojana',          benefit: 'Collateral-free business loan up to ₹20 lakh', icon: IndianRupee,  color: 'text-amber-400',   bg: 'bg-amber-500/10'   },
+  { name: 'PM-Vidyalaxmi',            benefit: 'Collateral-free education loan up to ₹10 lakh', icon: GraduationCap,color: 'text-blue-400',    bg: 'bg-blue-500/10'    },
+  { name: 'PM Kaushal Vikas (PMKVY)', benefit: 'Free skill training + government certificate', icon: Wrench,       color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
+  { name: 'PM Suraksha Bima (PMSBY)', benefit: '₹2 lakh accident cover for ₹20/year',          icon: Shield,       color: 'text-rose-400',    bg: 'bg-rose-500/10'    },
 ]
 
-export default function Dashboard({ user }) {
+export default function Dashboard({ user, setActive }) {
   const { tr } = useLang()
   const [stats,    setStats]    = useState(null)
   const [loading,  setLoading]  = useState(true)
   const [animDone, setAnimDone] = useState(false)
 
   useEffect(() => {
-    const uid = user?.user_id || 'default_user'
-    fetch(`/api/dashboard/stats?user_id=${uid}`)
+    apiFetch('/api/dashboard/stats')
       .then(r => r.json())
       .then(data => {
+        if (!Array.isArray(data.weekly_activity)) throw new Error(data.error || 'bad response')
         setStats(data)
         setLoading(false)
         setTimeout(() => setAnimDone(true), 800)
@@ -36,7 +49,7 @@ export default function Dashboard({ user }) {
         setLoading(false)
         setTimeout(() => setAnimDone(true), 800)
       })
-  }, [])
+  }, [user?.user_id])
 
   const statCards = stats ? [
     { label: tr('dash_queries'),     value: stats.queries_solved,     sub: 'Total queries sent to AI',        icon: MessageSquare, color: 'text-blue-400',    bg: 'bg-blue-500/10'    },
@@ -46,7 +59,8 @@ export default function Dashboard({ user }) {
   ] : []
 
   const maxW  = stats ? Math.max(...stats.weekly_activity, 1) : 1
-  const today = new Date().getDay()
+  const dayLabels = lastSevenDayLabels(stats?.weekly_days)
+  const todayIdx  = 6   // last bar is today
 
   return (
     <div className="p-4 sm:p-6 space-y-6">
@@ -100,7 +114,7 @@ export default function Dashboard({ user }) {
                 <Activity size={13} className="text-blue-400" />
                 Query Activity
               </h3>
-              <p className="text-slate-500 text-xs mt-0.5">This week</p>
+              <p className="text-slate-500 text-xs mt-0.5">Last 7 days</p>
             </div>
             <span className="text-xs text-slate-400 bg-white/5 border border-white/8 px-2.5 py-1 rounded">
               {stats.queries_solved} total
@@ -113,12 +127,12 @@ export default function Dashboard({ user }) {
                   className="w-full rounded-t"
                   style={{
                     height: `${Math.max((val / maxW) * 100, 5)}%`,
-                    background: i === today ? '#2563EB' : 'rgba(59,130,246,0.18)',
+                    background: i === todayIdx ? '#2563EB' : 'rgba(59,130,246,0.18)',
                     transition: animDone ? 'none' : `height 0.7s cubic-bezier(0.4,0,0.2,1) ${i * 0.06}s`,
                   }}
                 />
-                <span className={`text-[9px] sm:text-[10px] ${i === today ? 'text-blue-400 font-medium' : 'text-slate-600'}`}>
-                  {days[i]}
+                <span className={`text-[9px] sm:text-[10px] ${i === todayIdx ? 'text-blue-400 font-medium' : 'text-slate-600'}`}>
+                  {i === todayIdx ? 'Today' : dayLabels[i]}
                 </span>
               </div>
             ))}
@@ -128,18 +142,24 @@ export default function Dashboard({ user }) {
 
       {/* Schemes reference */}
       <div className="stagger-4">
-        <h3 className="text-white text-sm font-medium mb-3">Common Schemes</h3>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-white text-sm font-medium">Common Schemes</h3>
+          <button onClick={() => setActive('eligibility')} className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer transition-colors">
+            Check eligibility →
+          </button>
+        </div>
         <div className="grid grid-cols-2 gap-2.5">
           {QUICK_SCHEMES.map((s, i) => {
             const Icon = s.icon
             return (
-              <div key={i} className={`border border-white/8 rounded-lg p-3 card-hover scheme-card bg-white/[0.02] stagger-${i + 1}`}>
+              <button key={i} onClick={() => setActive('eligibility')}
+                className={`border border-white/8 rounded-lg p-3 card-hover scheme-card bg-white/[0.02] stagger-${i + 1} text-left w-full cursor-pointer`}>
                 <div className={`w-7 h-7 ${s.bg} rounded flex items-center justify-center mb-2`}>
                   <Icon size={13} className={s.color} />
                 </div>
                 <p className="text-white text-xs font-medium leading-tight">{s.name}</p>
                 <p className="text-slate-500 text-[10px] mt-1 leading-tight">{s.benefit}</p>
-              </div>
+              </button>
             )
           })}
         </div>

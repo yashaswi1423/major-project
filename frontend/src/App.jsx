@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react"
+import { loadSession, saveSession, AUTH_EXPIRED_EVENT } from "./api"
 import Landing       from "./pages/Landing"
 import Auth          from "./pages/Auth"
 import Profile       from "./pages/Profile"
@@ -30,46 +31,59 @@ const VIEW_LABELS = {
   profile:     "Profile",
 }
 
+// Supports manifest shortcuts like /?view=eligibility
+function initialView() {
+  const view = new URLSearchParams(window.location.search).get("view")
+  return view && VIEW_LABELS[view] ? view : "dashboard"
+}
+
 export default function App() {
-  const [showApp,     setShowApp]     = useState(false)
-  const [active,      setActive]      = useState("dashboard")
-  const [user,        setUser]        = useState(null)
+  // Show admin portal if URL is /admin (checked in a hook-free wrapper so
+  // MainApp's hooks always run in the same order)
+  if (window.location.pathname === "/admin") return <Admin />
+  return <MainApp />
+}
+
+function MainApp() {
+  // Restore the session synchronously so there's no flash of the landing page
+  const [user,        setUser]        = useState(loadSession)
+  const [showApp,     setShowApp]     = useState(() => user !== null)
+  const [active,      setActive]      = useState(initialView)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [overlay,     setOverlay]     = useState(null) // 'privacy' | 'terms' | null
 
-  // Show admin portal if URL is /admin
-  if (window.location.pathname === "/admin") return <Admin />
-
+  // Backend says the session expired / is invalid -> back to the sign-in page
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("civicai_user")
-      if (saved) {
-        const parsed = JSON.parse(saved)
-        setUser(parsed)
-        setShowApp(true)
-      }
-    } catch {
-      localStorage.removeItem("civicai_user")
+    function onExpired() {
+      saveSession(null)
+      setUser(null)
+      setShowApp(true)
     }
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired)
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
   }, [])
 
   function handleLogin(userData) {
     setUser(userData)
-    localStorage.setItem("civicai_user", JSON.stringify(userData))
+    saveSession(userData)
     setShowApp(true)
     setActive("dashboard")
   }
 
   function handleLogout() {
     setUser(null)
-    localStorage.removeItem("civicai_user")
+    saveSession(null)
     setShowApp(false)
     setActive("dashboard")
   }
 
-  function handleUserUpdate(updatedUser) {
-    setUser(updatedUser)
-    localStorage.setItem("civicai_user", JSON.stringify(updatedUser))
+  // Profile/password updates return partial data: keep the session token
+  function handleUserUpdate(changes) {
+    setUser(prev => {
+      const next = { ...prev, ...changes }
+      saveSession(next)
+      return next
+    })
   }
 
   // Legal overlay pages — available from anywhere
@@ -159,14 +173,14 @@ export default function App() {
         {/* Content area */}
         {active === "chat" ? (
           <div className="flex-1 min-h-0 overflow-hidden">
-            <ChatWindow user={user} />
+            <ChatWindow user={user} setActive={handleNav} />
           </div>
         ) : (
           <div key={active} className="flex-1 overflow-y-auto overflow-x-hidden fade-in-up">
             {active === "profile" ? (
-              <Profile user={user} onUserUpdate={handleUserUpdate} />
+              <Profile user={user} onUserUpdate={handleUserUpdate} onAccountDeleted={handleLogout} />
             ) : View ? (
-              <View user={user} />
+              <View user={user} setActive={handleNav} />
             ) : null}
           </div>
         )}

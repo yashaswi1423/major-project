@@ -18,6 +18,7 @@ export const t = {
     nav_settings:     'Settings',
     nav_signout:      'Sign Out',
     nav_platform:     'Gov Services Platform',
+    nav_saved:        'Saved Schemes',
 
     // Landing
     landing_tag:      'Powered by NLP + Machine Learning',
@@ -41,7 +42,7 @@ export const t = {
     feat_scheme_title:'Scheme Matcher',
     feat_scheme_desc: 'AI analyzes your profile and recommends schemes you actually qualify for',
     feat_sec_title:   'Verified & Secure',
-    feat_sec_desc:    'End-to-end encrypted with government-grade security standards',
+    feat_sec_desc:    'Secure sign-in, hashed passwords and a password-protected document vault',
 
     // Auth
     auth_signin:      'Sign In',
@@ -161,6 +162,7 @@ export const t = {
     nav_settings:     'సెట్టింగులు',
     nav_signout:      'సైన్ అవుట్',
     nav_platform:     'ప్రభుత్వ సేవా వేదిక',
+    nav_saved:        'సేవ్ చేసిన పథకాలు',
 
     // Landing
     landing_tag:      'NLP + మెషీన్ లెర్నింగ్ ద్వారా నడపబడింది',
@@ -184,7 +186,7 @@ export const t = {
     feat_scheme_title:'పథక సిఫారసు',
     feat_scheme_desc: 'AI మీ ప్రొఫైల్ ను విశ్లేషించి మీరు అర్హులైన పథకాలను సిఫారసు చేస్తుంది',
     feat_sec_title:   'ధృవీకృత & సురక్షితం',
-    feat_sec_desc:    'ప్రభుత్వ స్థాయి భద్రత ప్రమాణాలతో ఎన్‌క్రిప్ట్ చేయబడింది',
+    feat_sec_desc:    'సురక్షిత లాగిన్, హ్యాష్ చేసిన పాస్‌వర్డ్‌లు మరియు పాస్‌వర్డ్ రక్షిత డాక్యుమెంట్ వాల్ట్',
 
     // Auth
     auth_signin:      'సైన్ ఇన్',
@@ -304,6 +306,7 @@ export const t = {
     nav_settings:     'ಸೆಟ್ಟಿಂಗ್‌ಗಳು',
     nav_signout:      'ಸೈನ್ ಔಟ್',
     nav_platform:     'ಸರ್ಕಾರಿ ಸೇವಾ ವೇದಿಕೆ',
+    nav_saved:        'ಉಳಿಸಿದ ಯೋಜನೆಗಳು',
 
     // Landing
     landing_tag:      'NLP + ಯಂತ್ರ ಕಲಿಕೆಯಿಂದ ಚಾಲಿತ',
@@ -327,7 +330,7 @@ export const t = {
     feat_scheme_title:'ಯೋಜನೆ ಶಿಫಾರಸು',
     feat_scheme_desc: 'AI ನಿಮ್ಮ ಪ್ರೊಫೈಲ್ ವಿಶ್ಲೇಷಿಸಿ ನೀವು ಅರ್ಹರಾಗಿರುವ ಯೋಜನೆಗಳನ್ನು ಶಿಫಾರಸು ಮಾಡುತ್ತದೆ',
     feat_sec_title:   'ಪರಿಶೀಲಿಸಲಾಗಿದೆ & ಸುರಕ್ಷಿತ',
-    feat_sec_desc:    'ಸರ್ಕಾರಿ ದರ್ಜೆಯ ಭದ್ರತಾ ಮಾನದಂಡಗಳೊಂದಿಗೆ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಲಾಗಿದೆ',
+    feat_sec_desc:    'ಸುರಕ್ಷಿತ ಲಾಗಿನ್, ಹ್ಯಾಶ್ ಮಾಡಿದ ಪಾಸ್‌ವರ್ಡ್‌ಗಳು ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್ ರಕ್ಷಿತ ದಾಖಲೆ ವಾಲ್ಟ್',
 
     // Auth
     auth_signin:      'ಸೈನ್ ಇನ್',
@@ -447,6 +450,7 @@ export const t = {
     nav_settings:     'सेटिंग्स',
     nav_signout:      'साइन आउट',
     nav_platform:     'सरकारी सेवा मंच',
+    nav_saved:        'सहेजी गई योजनाएं',
 
     // Landing
     landing_tag:      'NLP + मशीन लर्निंग द्वारा संचालित',
@@ -470,7 +474,7 @@ export const t = {
     feat_scheme_title:'योजना मिलान',
     feat_scheme_desc: 'AI आपकी प्रोफ़ाइल विश्लेषण कर उन योजनाओं की सिफारिश करता है जिनके लिए आप पात्र हैं',
     feat_sec_title:   'सत्यापित & सुरक्षित',
-    feat_sec_desc:    'सरकारी-स्तरीय सुरक्षा मानकों के साथ एन्क्रिप्टेड',
+    feat_sec_desc:    'सुरक्षित लॉगिन, हैश किए गए पासवर्ड और पासवर्ड-सुरक्षित दस्तावेज़ वॉल्ट',
 
     // Auth
     auth_signin:      'साइन इन',

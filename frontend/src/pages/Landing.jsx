@@ -1,5 +1,4 @@
 import { ArrowRight, MessageSquare, FileText, CheckSquare, Lock } from 'lucide-react'
-import { useLang } from '../i18n/LanguageContext'
 import LanguageDropdown from '../components/LanguageDropdown'
 
 const chatPreview = [
@@ -19,7 +18,7 @@ const features = [
   {
     icon: CheckSquare,
     title: 'Eligibility Check',
-    desc:  'Enter your age, income, category, and state. The system checks your profile against all 24 loaded schemes and shows your match percentage.',
+    desc:  'Enter your age, income, category, and state. The system checks your profile against all 23 loaded schemes and shows your match percentage.',
     accent: 'text-emerald-400',
     bg:     'bg-emerald-500/10',
   },
@@ -40,8 +39,6 @@ const features = [
 ]
 
 export default function Landing({ onEnter, onPrivacy, onTerms }) {
-  const { tr } = useLang()
-
   return (
     <div className="min-h-screen bg-[#0B0F14] grid-bg overflow-x-hidden">
 
@@ -166,13 +163,13 @@ export default function Landing({ onEnter, onPrivacy, onTerms }) {
       <section className="max-w-4xl mx-auto px-6 sm:px-10 pb-20">
         <h2 className="text-white font-semibold text-base mb-4">Schemes covered</h2>
         <p className="text-slate-500 text-xs mb-5 leading-relaxed max-w-lg">
-          The application currently includes 24 central government schemes across 8 categories.
+          The application currently includes 23 central government schemes across 8 categories.
           All scheme details — eligibility criteria, required documents, and portal links — are sourced
           from official government sources and verified at the time of inclusion.
         </p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {[
-            ['Housing', 2], ['Education', 4], ['Employment', 6],
+            ['Housing', 2], ['Education', 4], ['Employment', 5],
             ['Health', 3], ['Agriculture', 2], ['Pension', 2],
             ['Insurance', 2], ['Welfare', 3],
           ].map(([cat, count]) => (

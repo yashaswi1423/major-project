@@ -1,0 +1,32 @@
+{
+  "name": "CivicAI – Government Services",
+  "short_name": "CivicAI",
+  "description": "AI-powered assistant for Indian government schemes and services",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0F14",
+  "theme_color": "#3182CE",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["government", "utilities", "productivity"],
+  "lang": "en-IN",
+  "shortcuts": [
+    {
+      "name": "Check Eligibility",
+      "url": "/?view=eligibility",
+      "description": "Check your scheme eligibility"
+    },
+    {
+      "name": "Ask CivicAI",
+      "url": "/?view=chat",
+      "description": "Chat with the AI assistant"
+    }
+  ]
+}

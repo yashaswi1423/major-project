@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react'
 
-const LAST_UPDATED = '1 November 2026'
+const LAST_UPDATED = '9 December 2026'
 const CONTACT_EMAIL = 'support@civicai.in'
 
 export default function PrivacyPolicy({ onBack }) {
@@ -82,11 +82,11 @@ export default function PrivacyPolicy({ onBack }) {
           <ul>
             <li>To authenticate you and secure your account.</li>
             <li>To personalise eligibility results and AI responses based on your profile.</li>
-            <li>To generate scheme application guides using the AI model (Google Gemini).
-              Your profile context and document text may be sent to the Gemini API as part of a
-              prompt. Google's data handling is governed by their{' '}
+            <li>To answer chat questions and generate scheme application guides using an AI model,
+              accessed through OpenRouter. Your question, profile context and extracted document text
+              may be sent to the AI provider as part of a prompt. OpenRouter's data handling is governed by their{' '}
               <a
-                href="https://policies.google.com/privacy"
+                href="https://openrouter.ai/privacy"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-blue-400 hover:underline"
@@ -104,11 +104,14 @@ export default function PrivacyPolicy({ onBack }) {
 
         <Section title="4. Data Storage and Security">
           <ul>
-            <li>User account data and chat history are stored in a Supabase PostgreSQL database
-              hosted on Supabase's infrastructure. Supabase applies encryption at rest and in transit.</li>
-            <li>Uploaded files are stored on the server running this Application.</li>
+            <li>User account data, chat history and document metadata are stored in a SQLite database
+              on the server running this Application.</li>
+            <li>Uploaded files are stored on the same server. Each document can be protected with its own
+              password, which is checked by the server before the file can be opened.</li>
             <li>Passwords are never stored in plain text. We use PBKDF2-SHA256 with a random 16-byte salt.</li>
-            <li>Communication between your browser and the Application server uses HTTPS.</li>
+            <li>Sign-in sessions use signed tokens that expire after 7 days and are invalidated when you
+              change your password.</li>
+            <li>When deployed publicly, the Application must be served over HTTPS so data is encrypted in transit.</li>
           </ul>
           <p className="mt-3">
             No security system is infallible. We recommend you do not upload documents containing
@@ -129,7 +132,7 @@ export default function PrivacyPolicy({ onBack }) {
           <ul>
             <li>Access the personal data we hold about you.</li>
             <li>Correct inaccurate data via the Profile page.</li>
-            <li>Delete your account and associated data by contacting us.</li>
+            <li>Delete your account and all associated data at any time from the Profile page.</li>
             <li>Withdraw consent to data processing, which will require account deletion.</li>
           </ul>
           <p className="mt-3">
@@ -144,11 +147,9 @@ export default function PrivacyPolicy({ onBack }) {
           <p>The Application uses the following third-party services:</p>
           <ul>
             <li>
-              <strong className="text-white">Google Gemini API</strong> — used to generate AI responses.
-              Queries including partial user profile context are sent to Google's API.
-            </li>
-            <li>
-              <strong className="text-white">Supabase</strong> — database and authentication infrastructure.
+              <strong className="text-white">OpenRouter</strong> — routes AI requests to the configured language
+              model (by default Google Gemini 2.0 Flash). Queries including partial profile context and
+              document text are sent to this service.
             </li>
           </ul>
           <p className="mt-3">
