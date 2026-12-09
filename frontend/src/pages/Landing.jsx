@@ -2,8 +2,8 @@ import { ArrowRight, MessageSquare, FileText, CheckSquare, Lock } from 'lucide-r
 import LanguageDropdown from '../components/LanguageDropdown'
 
 const chatPreview = [
-  { role: 'user', text: 'Am I eligible for PM Awas Yojana?' },
-  { role: 'ai',   text: 'Based on your income and location, you qualify for PMAY Urban. You can get an interest subsidy of up to ₹2.5 lakh on your home loan. Want me to list the documents you need?' },
+  { role: 'user', text: "I'm 19, family income ₹4 lakh. Which scholarships can I get?" },
+  { role: 'ai',   text: 'You match 16 schemes, 8 of them for education. Top pick: PM-USP Central Sector Scholarship — ₹12,000–20,000 per year if you were in the top 20% of Class 12. You also qualify for a collateral-free PM-Vidyalaxmi education loan. Want the document checklist?' },
   { role: 'user', text: 'Yes, what documents do I need?' },
 ]
 
@@ -38,7 +38,7 @@ const features = [
   },
 ]
 
-export default function Landing({ onEnter, onPrivacy, onTerms }) {
+export default function Landing({ onEnter, onExplore, onPrivacy, onTerms }) {
   return (
     <div className="min-h-screen bg-[#0B0F14] grid-bg overflow-x-hidden">
 
@@ -75,7 +75,7 @@ export default function Landing({ onEnter, onPrivacy, onTerms }) {
           </h1>
           <p className="text-slate-400 text-base mt-5 leading-relaxed max-w-xl">
             CivicAI is a citizen-facing tool that answers queries about central government schemes,
-            checks your eligibility across 24 programmes, and generates personalised application guides.
+            checks your eligibility across 23 central schemes, and generates personalised application guides.
             It works in English, Hindi, Telugu, and Kannada.
           </p>
           <div className="flex items-center gap-3 mt-8">
@@ -87,7 +87,7 @@ export default function Landing({ onEnter, onPrivacy, onTerms }) {
               <ArrowRight size={15} />
             </button>
             <button
-              onClick={onEnter}
+              onClick={onExplore || onEnter}
               className="text-slate-400 px-5 py-2.5 rounded font-medium text-sm border border-white/10 hover:border-white/20 hover:text-slate-200 transition-colors cursor-pointer"
             >
               View Schemes
@@ -163,15 +163,14 @@ export default function Landing({ onEnter, onPrivacy, onTerms }) {
       <section className="max-w-4xl mx-auto px-6 sm:px-10 pb-20">
         <h2 className="text-white font-semibold text-base mb-4">Schemes covered</h2>
         <p className="text-slate-500 text-xs mb-5 leading-relaxed max-w-lg">
-          The application currently includes 23 central government schemes across 8 categories.
+          The application currently includes 23 central government schemes for students and young
+          people, across education, employment and finance.
           All scheme details — eligibility criteria, required documents, and portal links — are sourced
           from official government sources and verified at the time of inclusion.
         </p>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           {[
-            ['Housing', 2], ['Education', 4], ['Employment', 5],
-            ['Health', 3], ['Agriculture', 2], ['Pension', 2],
-            ['Insurance', 2], ['Welfare', 3],
+            ['Education & skills', 15], ['Employment & business', 3], ['Finance, insurance & pension', 5],
           ].map(([cat, count]) => (
             <div key={cat} className="border border-white/8 rounded px-3 py-2.5 bg-white/[0.02]">
               <p className="text-white text-xs font-medium">{cat}</p>

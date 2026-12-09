@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 CivicAI NLP Engine — OpenRouter API + Rich Keyword Fallback
 50+ keyword patterns covering schemes, documents, government services, app features.
@@ -13,6 +13,39 @@ import requests
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 OPENROUTER_MODEL   = os.environ.get("OPENROUTER_MODEL", "google/gemini-2.0-flash-001")
 OPENROUTER_URL     = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
+
+# Live AI status shown in the UI ("AI online" vs "offline mode").
+# state: not_configured | unknown | ok | invalid_key | no_credits | error
+AI_STATUS = {'state': 'not_configured' if not OPENROUTER_API_KEY else 'unknown',
+             'detail': '', 'checked_at': None}
+
+
+def _set_ai_status(state: str, detail: str = '') -> None:
+    AI_STATUS['state'] = state
+    AI_STATUS['detail'] = detail[:200]
+    AI_STATUS['checked_at'] = time.strftime('%Y-%m-%dT%H:%M:%S')
+
+
+def check_ai_key() -> dict:
+    """Validate the OpenRouter key without spending credits (GET /key)."""
+    if not OPENROUTER_API_KEY:
+        _set_ai_status('not_configured', 'OPENROUTER_API_KEY is not set in backend/.env')
+        return dict(AI_STATUS)
+    try:
+        r = requests.get(OPENROUTER_KEY_URL, timeout=10,
+                         headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"})
+        if r.status_code == 200:
+            _set_ai_status('ok')
+        elif r.status_code in (401, 403):
+            _set_ai_status('invalid_key', 'The OpenRouter key was rejected (expired or revoked)')
+        elif r.status_code == 402:
+            _set_ai_status('no_credits', 'The OpenRouter account has no credits left')
+        else:
+            _set_ai_status('error', f'OpenRouter returned HTTP {r.status_code}')
+    except requests.RequestException as e:
+        _set_ai_status('error', f'Could not reach OpenRouter: {type(e).__name__}')
+    return dict(AI_STATUS)
 
 # ── Language hints ─────────────────────────────────────────────────────────────
 LANG_HINTS = {
@@ -930,31 +963,35 @@ def _call_openrouter(messages: list) -> str:
         "temperature": 0.3,
     }
 
-    for attempt in range(4):
+    for attempt in range(3):
         try:
-            resp = requests.post(OPENROUTER_URL, headers=headers, json=payload, timeout=25)
+            resp = requests.post(OPENROUTER_URL, headers=headers, json=payload, timeout=20)
             if resp.status_code == 200:
+                _set_ai_status('ok')
                 return resp.json()["choices"][0]["message"]["content"].strip()
+            elif resp.status_code in (401, 403):
+                _set_ai_status('invalid_key', 'The OpenRouter key was rejected (expired or revoked)')
+                raise Exception(f"API error {resp.status_code}")
             elif resp.status_code == 429:
-                print(f"[OpenRouter] Rate limited, retrying in 3s... (attempt {attempt+1})")
-                time.sleep(3)
+                print(f"[OpenRouter] Rate limited, retrying in 2s... (attempt {attempt+1})")
+                time.sleep(2)
                 continue
             elif resp.status_code == 402:
                 print("[OpenRouter] Insufficient credits.")
+                _set_ai_status('no_credits', 'The OpenRouter account has no credits left')
                 raise Exception("QUOTA_EXCEEDED")
             else:
                 print(f"[OpenRouter] Error {resp.status_code}: {resp.text[:200]}")
                 raise Exception(f"API error {resp.status_code}")
         except requests.Timeout:
-            print(f"[OpenRouter] Timeout attempt {attempt+1}/4")
-            if attempt < 3:
-                time.sleep(2)
+            print(f"[OpenRouter] Timeout attempt {attempt+1}/2")
+            if attempt < 1:
                 continue
+            _set_ai_status('error', 'OpenRouter timed out')
             raise Exception("TIMEOUT")
-        except Exception as e:
-            if "QUOTA_EXCEEDED" in str(e) or "TIMEOUT" in str(e):
-                raise
-            raise
+        except requests.RequestException as e:
+            _set_ai_status('error', f'Could not reach OpenRouter: {type(e).__name__}')
+            raise Exception(f"NETWORK_ERROR: {type(e).__name__}")
 
     raise Exception("All retries exhausted")
 
@@ -1068,9 +1105,61 @@ def get_response_with_docs(message: str, lang: str = 'en',
         return kw or _fallback_response(message, safe_lang)
 
 
+def _bullets(items, numbered=False) -> str:
+    return "\n".join(f"{i}. {x}" if numbered else f"- {x}"
+                     for i, x in enumerate(items or [], 1))
+
+
+def build_offline_guide(scheme: dict, doc_names: list = None) -> str:
+    """Application guide built from schemes.json (used when the AI is unavailable)."""
+    have = [d.lower() for d in (doc_names or [])]
+
+    def doc_line(doc):
+        key = doc.lower().split('(')[0].split()[0] if doc.strip() else ''
+        ok = bool(key) and any(key in h for h in have)
+        return f"{'✓' if ok else '✗'} {doc}"
+
+    parts = [f"## How to apply: {scheme.get('name', 'this scheme')}",
+             f"**Benefit:** {scheme.get('benefit', '-')}"]
+    if scheme.get('eligibility_criteria'):
+        parts.append("## Eligibility Check\n" + _bullets(scheme['eligibility_criteria']))
+    if scheme.get('required_docs'):
+        parts.append("## Documents Status (✓ in your vault / ✗ still needed)\n"
+                     + _bullets([doc_line(d) for d in scheme['required_docs']]))
+    if scheme.get('how_to_apply'):
+        parts.append("## Step-by-Step Application\n" + _bullets(scheme['how_to_apply'], numbered=True))
+    contact = []
+    if scheme.get('portal'):
+        contact.append(f"- Portal: {scheme['portal']}")
+    if scheme.get('helpline'):
+        contact.append(f"- Helpline: {scheme['helpline']}")
+    contact.append("- Or visit your nearest Common Service Centre (CSC)")
+    parts.append("## Contact\n" + "\n".join(contact))
+    parts.append("_Offline guide generated from the scheme database (AI unavailable)._")
+    return "\n\n".join(parts)
+
+
+def build_offline_comparison(schemes: list) -> str:
+    """Plain comparison built from schemes.json (used when the AI is unavailable)."""
+    lines = ["## Scheme comparison"]
+    for s in schemes:
+        age = f"{s.get('min_age', 0)}-{s.get('max_age', 100)}"
+        inc = s.get('max_income') or 0
+        inc_txt = 'No income limit' if inc >= 99999999 else f"Family income up to ₹{inc:,}"
+        lines.append(
+            f"**{s['name']}** ({s.get('category', '').title()})\n"
+            f"- Benefit: {s.get('benefit', '-')}\n"
+            f"- Age: {age} · {inc_txt}\n"
+            f"- Categories: {', '.join(s.get('categories') or []) or 'All'}\n"
+            f"- Key documents: {', '.join((s.get('required_docs') or [])[:4])}\n"
+            f"- Apply: {s.get('portal', '-')}")
+    lines.append("_Offline comparison generated from the scheme database (AI unavailable)._")
+    return "\n\n".join(lines)
+
+
 def get_apply_guide(scheme_name: str, scheme_details: str = '',
                     profile_context: str = '', doc_text: str = '',
-                    lang: str = 'en') -> str:
+                    lang: str = 'en', scheme: dict = None, doc_names: list = None) -> str:
     safe_lang = lang if lang in ('en', 'te', 'kn', 'hi') else 'en'
     lang_hint = LANG_HINTS.get(safe_lang, "")
 
@@ -1099,6 +1188,8 @@ def get_apply_guide(scheme_name: str, scheme_details: str = '',
         ])
     except Exception as e:
         print(f"[apply-guide error] {e}")
+        if scheme:
+            return build_offline_guide(scheme, doc_names)
         return (
             f"## How to Apply for {scheme_name}\n\n"
             "1. Visit the official government portal\n"
@@ -1110,17 +1201,21 @@ def get_apply_guide(scheme_name: str, scheme_details: str = '',
         )
 
 
-def get_scheme_comparison(scheme_names: list, lang: str = 'en') -> str:
+def get_scheme_comparison(scheme_names: list, lang: str = 'en', schemes: list = None) -> str:
     safe_lang = lang if lang in ('en', 'te', 'kn', 'hi') else 'en'
     lang_hint = LANG_HINTS.get(safe_lang, "")
     try:
         return _call_openrouter([
             {"role": "system", "content": f"{SYSTEM_PROMPT}\n{lang_hint}"},
             {"role": "user", "content": (
-                f"Compare these schemes in a clear table: {', '.join(scheme_names)}\n"
-                "Columns: Benefit, Eligibility, Key docs, Portal, Helpline. Be concise."
+                f"Compare these schemes: {', '.join(scheme_names)}\n"
+                "For each scheme give a short bulleted section (Benefit, Who is eligible, Key documents, "
+                "Portal). End with a '## Which one to choose' section with 2-3 practical tips. "
+                "Use markdown headings and bullets, not tables. Under 300 words."
             )}
         ])
     except Exception as e:
         print(f"[compare error] {e}")
+        if schemes:
+            return build_offline_comparison(schemes)
         return "Could not compare right now. Please ask about each scheme individually."

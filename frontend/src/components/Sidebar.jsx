@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, MessageSquare, FolderOpen, CheckCircle, LogOut, User,
-  Bookmark, X
+  Bookmark, X, Compass
 } from "lucide-react"
 import { useLang } from "../i18n/LanguageContext"
 import LanguageDropdown from "./LanguageDropdown"
@@ -25,6 +25,7 @@ export default function Sidebar({ active, setActive, user, onLogout, open, onClo
     { icon: LayoutDashboard, label: tr('nav_dashboard'),  id: "dashboard" },
     { icon: MessageSquare,   label: tr('nav_chat'),        id: "chat"       },
     { icon: FolderOpen,      label: tr('nav_documents'),   id: "documents"  },
+    { icon: Compass,         label: tr('nav_explore'),     id: "explore"    },
     { icon: CheckCircle,     label: tr('nav_eligibility'), id: "eligibility"},
     { icon: Bookmark,        label: tr('nav_saved'),       id: "saved"      },
     { icon: User,            label: tr('nav_profile'),     id: "profile"    },

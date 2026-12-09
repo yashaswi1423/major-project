@@ -1,4 +1,4 @@
-﻿import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import {
   Send, Paperclip, Bot, User, FileText, History, X,
   PenSquare, Volume2, VolumeX, Mic, MicOff, Copy, Check
@@ -171,10 +171,20 @@ function ChatPanel({ user, setActive }) {
   const [showHistory,     setShowHist]   = useState(false)
   const [showSuggestions, setShowSugg]   = useState(true)
   const [copiedId,        setCopiedId]   = useState(null)
+  const [aiState,         setAiState]    = useState('checking')
   const bottomRef  = useRef(null)
   const msgCounter = useRef(0)
   const newId      = () => `msg_${++msgCounter.current}`
   const inputRef   = useRef(null)
+
+  // Real AI status (OpenRouter key valid?) — refreshed after every reply
+  const refreshAiStatus = useCallback(() => {
+    fetch('/api/health')
+      .then(r => r.json())
+      .then(d => setAiState(d.ai_status === 'ok' ? 'online' : 'offline'))
+      .catch(() => setAiState('offline'))
+  }, [])
+  useEffect(() => { refreshAiStatus() }, [refreshAiStatus])
 
   // Auto-scroll
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, typing])
@@ -244,6 +254,7 @@ function ChatPanel({ user, setActive }) {
       }
       setMessages(prev => [...prev, aiMsg])
       if (voice.ttsOn) voice.speak(aiText)
+      refreshAiStatus()
     } catch {
       setTyping(false)
       setMessages(prev => [...prev, {
@@ -271,8 +282,15 @@ function ChatPanel({ user, setActive }) {
         <div className="min-w-0 flex-1">
           <h2 className="text-white font-semibold text-sm leading-tight">{tr('chat_title')}</h2>
           <div className="flex items-center gap-1.5 mt-0.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-            <span className="text-[11px] text-emerald-400">{tr('chat_online')}</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${
+              aiState === 'online' ? 'bg-emerald-400' : aiState === 'offline' ? 'bg-amber-400' : 'bg-slate-500'
+            }`} aria-hidden="true" />
+            <span
+              className={`text-[11px] ${aiState === 'online' ? 'text-emerald-400' : aiState === 'offline' ? 'text-amber-400' : 'text-slate-500'}`}
+              title={aiState === 'offline' ? 'The AI service is unavailable, so answers come from the built-in scheme knowledge base.' : undefined}
+            >
+              {tr(aiState === 'online' ? 'chat_online' : aiState === 'offline' ? 'chat_offline' : 'chat_checking')}
+            </span>
           </div>
         </div>
 

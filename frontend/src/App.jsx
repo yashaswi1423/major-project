@@ -12,6 +12,7 @@ import ChatWindow      from "./components/ChatWindow"
 import DocumentVault   from "./components/DocumentVault"
 import EligibilityChecker from "./components/EligibilityChecker"
 import SavedSchemes    from "./components/SavedSchemes"
+import ExploreSchemes  from "./components/ExploreSchemes"
 import { Menu } from "lucide-react"
 
 const views = {
@@ -19,6 +20,7 @@ const views = {
   chat:        ChatWindow,
   documents:   DocumentVault,
   eligibility: EligibilityChecker,
+  explore:     ExploreSchemes,
   saved:       SavedSchemes,
 }
 
@@ -27,6 +29,7 @@ const VIEW_LABELS = {
   chat:        "AI Assistant",
   documents:   "Document Vault",
   eligibility: "Eligibility Checker",
+  explore:     "Explore Schemes",
   saved:       "Saved Schemes",
   profile:     "Profile",
 }
@@ -67,7 +70,7 @@ function MainApp() {
     setUser(userData)
     saveSession(userData)
     setShowApp(true)
-    setActive("dashboard")
+    // keep the view chosen before sign-in (e.g. "View Schemes" -> explore)
   }
 
   function handleLogout() {
@@ -98,6 +101,7 @@ function MainApp() {
     return (
       <Landing
         onEnter={() => setShowApp(true)}
+        onExplore={() => { setActive("explore"); setShowApp(true) }}
         onPrivacy={() => setOverlay('privacy')}
         onTerms={() => setOverlay('terms')}
       />

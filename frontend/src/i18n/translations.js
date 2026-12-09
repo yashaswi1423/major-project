@@ -19,6 +19,9 @@ export const t = {
     nav_signout:      'Sign Out',
     nav_platform:     'Gov Services Platform',
     nav_saved:        'Saved Schemes',
+    nav_explore:      'Explore Schemes',
+    chat_offline:     'Offline mode · Built-in answers',
+    chat_checking:    'Checking AI…',
 
     // Landing
     landing_tag:      'Powered by NLP + Machine Learning',
@@ -163,6 +166,9 @@ export const t = {
     nav_signout:      'సైన్ అవుట్',
     nav_platform:     'ప్రభుత్వ సేవా వేదిక',
     nav_saved:        'సేవ్ చేసిన పథకాలు',
+    nav_explore:      'పథకాలు అన్వేషించండి',
+    chat_offline:     'ఆఫ్‌లైన్ మోడ్ · అంతర్నిర్మిత సమాధానాలు',
+    chat_checking:    'AI తనిఖీ చేస్తోంది…',
 
     // Landing
     landing_tag:      'NLP + మెషీన్ లెర్నింగ్ ద్వారా నడపబడింది',
@@ -307,6 +313,9 @@ export const t = {
     nav_signout:      'ಸೈನ್ ಔಟ್',
     nav_platform:     'ಸರ್ಕಾರಿ ಸೇವಾ ವೇದಿಕೆ',
     nav_saved:        'ಉಳಿಸಿದ ಯೋಜನೆಗಳು',
+    nav_explore:      'ಯೋಜನೆಗಳನ್ನು ಅನ್ವೇಷಿಸಿ',
+    chat_offline:     'ಆಫ್‌ಲೈನ್ ಮೋಡ್ · ಅಂತರ್ನಿರ್ಮಿತ ಉತ್ತರಗಳು',
+    chat_checking:    'AI ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…',
 
     // Landing
     landing_tag:      'NLP + ಯಂತ್ರ ಕಲಿಕೆಯಿಂದ ಚಾಲಿತ',
@@ -451,6 +460,9 @@ export const t = {
     nav_signout:      'साइन आउट',
     nav_platform:     'सरकारी सेवा मंच',
     nav_saved:        'सहेजी गई योजनाएं',
+    nav_explore:      'योजनाएं खोजें',
+    chat_offline:     'ऑफ़लाइन मोड · अंतर्निहित उत्तर',
+    chat_checking:    'AI जाँच हो रही है…',
 
     // Landing
     landing_tag:      'NLP + मशीन लर्निंग द्वारा संचालित',

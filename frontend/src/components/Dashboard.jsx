@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react'
 import {
   MessageSquare, FileText, TrendingUp, ArrowUpRight,
   Zap, Clock, CheckCircle, GraduationCap, IndianRupee,
-  Shield, Wrench, Activity, BookOpen
+  Shield, Wrench, Activity, BookOpen, Sparkles, Users
 } from 'lucide-react'
 import { useLang } from '../i18n/LanguageContext'
 import { apiFetch } from '../api'
+import SchemeDetailModal from './SchemeDetailModal'
+import { schemeIcons, categoryColors } from './schemeStyles'
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -34,6 +36,16 @@ export default function Dashboard({ user, setActive }) {
   const [stats,    setStats]    = useState(null)
   const [loading,  setLoading]  = useState(true)
   const [animDone, setAnimDone] = useState(false)
+  const [recs,     setRecs]     = useState(null)
+  const [openRec,  setOpenRec]  = useState(null)
+
+  // Personalised top 3 (from the last eligibility check, else profile age/category)
+  useEffect(() => {
+    apiFetch('/api/recommendations')
+      .then(r => r.json())
+      .then(d => setRecs(Array.isArray(d.schemes) ? d : { schemes: [], source: 'none' }))
+      .catch(() => setRecs({ schemes: [], source: 'none' }))
+  }, [user?.user_id])
 
   useEffect(() => {
     apiFetch('/api/dashboard/stats')
@@ -140,19 +152,71 @@ export default function Dashboard({ user, setActive }) {
         </div>
       )}
 
+      {openRec && <SchemeDetailModal scheme={openRec} onClose={() => setOpenRec(null)} />}
+
+      {/* Personalised recommendations */}
+      {recs && (
+        <div className="border border-white/8 rounded-lg p-4 sm:p-5 bg-white/[0.02] stagger-4">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <div className="min-w-0">
+              <h3 className="text-white text-sm font-medium flex items-center gap-2">
+                <Sparkles size={13} className="text-blue-400" /> Recommended for you
+              </h3>
+              <p className="text-slate-500 text-[11px] mt-0.5">
+                {recs.source === 'last_check'
+                  ? `Based on your last eligibility check · ${recs.count} schemes match`
+                  : recs.source === 'profile'
+                    ? `Based on your profile (age ${recs.based_on?.age}, ${recs.based_on?.category}) · ${recs.count} schemes match`
+                    : 'Add your date of birth in Profile or run an eligibility check to get recommendations'}
+              </p>
+            </div>
+            <button onClick={() => setActive(recs.schemes.length ? 'explore' : 'eligibility')} className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer transition-colors flex-shrink-0">
+              {recs.schemes.length ? 'See all →' : 'Check eligibility →'}
+            </button>
+          </div>
+          {recs.schemes.length > 0 && (
+            <div className="grid sm:grid-cols-3 gap-2.5">
+              {recs.schemes.map(s => {
+                const Icon   = schemeIcons[s.category] || Users
+                const colors = categoryColors[s.category] || categoryColors.welfare
+                return (
+                  <button
+                    key={s.name}
+                    onClick={() => setOpenRec(s)}
+                    className="border border-white/8 rounded-lg p-3 card-hover scheme-card bg-white/[0.02] text-left w-full cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className={`w-7 h-7 ${colors.bg} rounded flex items-center justify-center`}>
+                        <Icon size={13} className={colors.text} />
+                      </div>
+                      <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">{s.match}% match</span>
+                    </div>
+                    <p className="text-white text-xs font-medium leading-tight">{s.name}</p>
+                    <p className="text-slate-500 text-[10px] mt-1 leading-tight line-clamp-2">{s.benefit}</p>
+                    <p className="text-[10px] mt-1.5 text-slate-600">
+                      {s.missing_docs?.length ? `${s.missing_docs.length} document${s.missing_docs.length > 1 ? 's' : ''} still needed` : 'All documents ready'}
+                    </p>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Schemes reference */}
       <div className="stagger-4">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-white text-sm font-medium">Common Schemes</h3>
-          <button onClick={() => setActive('eligibility')} className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer transition-colors">
-            Check eligibility →
+          <button onClick={() => setActive('explore')} className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer transition-colors">
+            Explore all 23 →
           </button>
         </div>
         <div className="grid grid-cols-2 gap-2.5">
           {QUICK_SCHEMES.map((s, i) => {
             const Icon = s.icon
             return (
-              <button key={i} onClick={() => setActive('eligibility')}
+              <button key={i} onClick={() => setActive('explore')}
                 className={`border border-white/8 rounded-lg p-3 card-hover scheme-card bg-white/[0.02] stagger-${i + 1} text-left w-full cursor-pointer`}>
                 <div className={`w-7 h-7 ${s.bg} rounded flex items-center justify-center mb-2`}>
                   <Icon size={13} className={s.color} />

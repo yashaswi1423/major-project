@@ -274,7 +274,8 @@ POST   /api/chat                     🔒   Send message → AI response
 GET    /api/chat/history             🔒   Last 50 messages
 POST   /api/eligibility              🔒   Check scheme eligibility
 POST   /api/scheme/apply-guide       🔒   Personalised application guide
-POST   /api/scheme/compare                Compare 2–4 schemes
+POST   /api/scheme/compare       🔒   Compare 2–4 schemes (AI, offline fallback)
+GET    /api/recommendations      🔒   Top 3 schemes for this user
 GET    /api/schemes                       All / filtered schemes
 GET    /api/scheme/details/<name>         One scheme
 GET    /api/documents                🔒   List documents
@@ -293,7 +294,29 @@ GET    /api/admin/stats|users|chats|documents|eligibility|analytics   🛡
 GET    /api/admin/documents/<id>/view     🛡   View uploaded file
 PUT    /api/admin/documents/<id>/verify   🛡   Verify document
 DELETE /api/admin/users/<id>              🛡   Delete user + data
-GET    /api/health                        Health check (+ AI configured?)
+GET    /api/health                        Health check + live AI status
+                                          (?refresh=1 re-validates the key)
+
+================================================================================
+17a. AI AVAILABILITY & OFFLINE FALLBACK
+================================================================================
+FUNCTION check_ai_key():                      # on startup + /api/health?refresh=1
+    GET openrouter.ai/api/v1/key  (free, no credits used)
+    200 → AI_STATUS = ok | 401/403 → invalid_key | 402 → no_credits | else error
+EVERY OpenRouter call updates AI_STATUS from its HTTP result
+Chat header shows "Online · Powered by AI" (ok) or "Offline mode" (anything else)
+IF AI fails:
+    chat        → keyword answer from the knowledge base
+    apply-guide → guide built from schemes.json + ✓/✗ against the user's vault
+    compare     → comparison built from schemes.json
+
+================================================================================
+17b. AUTOMATED TESTS  (backend/tests/test_api.py — 22 tests)
+================================================================================
+Temporary data folder + AI disabled → auth, tokens, OTP reset, account delete,
+eligibility rules, recommendations, document isolation + passwords, file-type
+checks, saved schemes, compare/guide fallbacks, notifications, admin access.
+Run:  cd backend  →  python -m unittest discover -s tests -v
 
 ================================================================================
 18. COMPLETE SYSTEM FLOW
@@ -307,7 +330,10 @@ GET    /api/health                        Health check (+ AI configured?)
 5. Documents → upload with password → text extracted → used by chat,
    eligibility and guides; viewing needs the password (checked by server)
 6. Profile → edit details, change password, delete account
-7. Dashboard → real counts + last-7-days activity chart
+7. Dashboard → real counts + last-7-days activity chart + top 3 recommendations
+   (from last eligibility check, else profile age/category)
+7a. Explore Schemes → search / filter / sort all 23 → details, bookmark,
+    compare up to 3 side by side → optional AI recommendation
 8. Admin → signed admin session → analytics, users, chats, verify documents
 9. Sign Out / token expired → session cleared → Landing / Sign-in page
 

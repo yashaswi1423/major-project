@@ -16,6 +16,7 @@ try:
 except ImportError:
     pass
 
+import nlp_engine
 from nlp_engine import get_response_with_docs, get_apply_guide, get_scheme_comparison
 
 try:
@@ -611,9 +612,13 @@ def scheme_apply_guide():
         return jsonify({'error': 'scheme_name required'}), 400
     scheme = next((s for s in load_schemes() if s['name'] == scheme_name), None)
     scheme_details = json.dumps(scheme, ensure_ascii=False) if scheme else scheme_name
+    with get_db() as db:
+        doc_names = [r['name'] for r in db.execute(
+            "SELECT name FROM documents WHERE user_id=?", (g.user_id,)).fetchall()]
     guide = get_apply_guide(scheme_name=scheme_name, scheme_details=scheme_details,
                             profile_context=profile_context(g.user),
-                            doc_text=get_user_documents_text(g.user_id), lang=lang)
+                            doc_text=get_user_documents_text(g.user_id), lang=lang,
+                            scheme=scheme, doc_names=doc_names)
     return jsonify({'guide': guide})
 
 # ── Eligibility ───────────────────────────────────────────────────────────────
@@ -644,37 +649,19 @@ def get_user_context(user_id):
 def _to_int(value):
     return int(float(str(value).replace(',', '').strip()))
 
-@app.route('/api/eligibility', methods=['POST'])
-@require_user
-def check_eligibility():
-    data = body()
-    try:
-        age    = _to_int(data.get('age', 0))
-        income = _to_int(data.get('income', 0))
-    except (ValueError, TypeError):
-        return jsonify({'error': 'Please enter age and income as numbers'}), 400
-    if not 0 < age < 120:
-        return jsonify({'error': 'Please enter a valid age'}), 400
-    if income < 0:
-        return jsonify({'error': 'Income cannot be negative'}), 400
-
-    ctx = get_user_context(g.user_id)
-    # use the category the user entered; fall back to their profile only if it is missing
-    raw_category = str(data.get('category') or '').strip()
-    category = clean_category(raw_category or ctx['profile'].get('category'))
-    gender   = str(data.get('gender') or '').strip().title()
-
+def match_schemes(age, income, category, gender, ctx):
+    """Rank the schemes a person qualifies for. income=None skips the income test."""
     matched = []
     for scheme in load_schemes():
         if not (scheme['min_age'] <= age <= scheme['max_age']): continue
-        if income > scheme['max_income']: continue
+        if income is not None and income > scheme['max_income']: continue
         if category not in [c.title() if c.lower() == 'general' else c.upper()
                             for c in scheme.get('categories', [])]: continue
         # gender-specific schemes (e.g. AICTE Pragati) only; '' means open to all
         scheme_gender = (scheme.get('gender') or '').strip().title()
         if scheme_gender and gender and scheme_gender != gender: continue
 
-        income_ratio = 1 - (income / max(scheme['max_income'], 1))
+        income_ratio = 1 - ((income or 0) / max(scheme['max_income'], 1))
         base_score   = 70 + income_ratio * 25
         required     = [d.lower() for d in scheme.get('required_docs', [])]
         doc_boost    = 0
@@ -707,8 +694,67 @@ def check_eligibility():
             'doc_readiness': len(ready_docs),
             'match': min(int(base_score + doc_boost), 98)
         })
-
     matched.sort(key=lambda x: x['match'], reverse=True)
+    return matched
+
+
+def _age_from_dob(dob):
+    try:
+        born = datetime.strptime(str(dob)[:10], '%Y-%m-%d').date()
+    except ValueError:
+        return None
+    today = datetime.now().date()
+    return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+
+
+@app.route('/api/recommendations', methods=['GET'])
+@require_user
+def recommendations():
+    """Top schemes for this user, from their last eligibility check or their profile."""
+    ctx = get_user_context(g.user_id)
+    with get_db() as db:
+        last = db.execute("SELECT input FROM eligibility_checks WHERE user_id=? "
+                          "ORDER BY timestamp DESC, id DESC LIMIT 1", (g.user_id,)).fetchone()
+    source, age, income, category, gender = 'profile', None, None, None, ''
+    if last:
+        try:
+            inp = json.loads(last['input'])
+            age, income = _to_int(inp.get('age', 0)), _to_int(inp.get('income', 0))
+            category, gender, source = inp.get('category'), inp.get('gender') or '', 'last_check'
+        except (ValueError, TypeError, AttributeError):
+            age = None
+    if not age:
+        age, income, source = _age_from_dob(ctx['profile'].get('dob')), None, 'profile'
+        category = ctx['profile'].get('category')
+    if not age or not 0 < age < 120:
+        return jsonify({'source': 'none', 'schemes': [], 'count': 0,
+                        'hint': 'Add your date of birth in Profile or run an eligibility check.'})
+    matched = match_schemes(age, income, clean_category(category), str(gender).title(), ctx)
+    return jsonify({'source': source, 'count': len(matched), 'schemes': matched[:3],
+                    'based_on': {'age': age, 'income': income, 'category': clean_category(category)}})
+
+
+@app.route('/api/eligibility', methods=['POST'])
+@require_user
+def check_eligibility():
+    data = body()
+    try:
+        age    = _to_int(data.get('age', 0))
+        income = _to_int(data.get('income', 0))
+    except (ValueError, TypeError):
+        return jsonify({'error': 'Please enter age and income as numbers'}), 400
+    if not 0 < age < 120:
+        return jsonify({'error': 'Please enter a valid age'}), 400
+    if income < 0:
+        return jsonify({'error': 'Income cannot be negative'}), 400
+
+    ctx = get_user_context(g.user_id)
+    # use the category the user entered; fall back to their profile only if it is missing
+    raw_category = str(data.get('category') or '').strip()
+    category = clean_category(raw_category or ctx['profile'].get('category'))
+    gender   = str(data.get('gender') or '').strip().title()
+
+    matched = match_schemes(age, income, category, gender, ctx)
     result = {'count': len(matched), 'schemes': matched,
               'context': {'docs_uploaded': len(ctx['doc_names']), 'doc_names': ctx['doc_names']}}
 
@@ -875,13 +921,20 @@ def get_schemes():
     return jsonify(schemes)
 
 @app.route('/api/scheme/compare', methods=['POST'])
+@require_user
 def compare_schemes():
     data         = body()
-    scheme_names = [str(n)[:200] for n in (data.get('scheme_names') or [])][:4]
+    raw_names    = data.get('scheme_names')
+    if not isinstance(raw_names, list):
+        raw_names = []
+    scheme_names = list(dict.fromkeys(str(n)[:200] for n in raw_names))[:4]
     lang         = text_field(data, 'lang', 'en', limit=5)
     if len(scheme_names) < 2:
         return jsonify({'error': 'Provide at least 2 scheme names to compare'}), 400
-    return jsonify({'comparison': get_scheme_comparison(scheme_names, lang)})
+    by_name = {s['name']: s for s in load_schemes()}
+    known   = [by_name[n] for n in scheme_names if n in by_name]
+    return jsonify({'comparison': get_scheme_comparison(scheme_names, lang, schemes=known),
+                    'ai_status': nlp_engine.AI_STATUS['state']})
 
 @app.route('/api/scheme/details/<path:scheme_name>', methods=['GET'])
 def get_scheme_details(scheme_name):
@@ -895,9 +948,15 @@ def get_scheme_details(scheme_name):
 
 @app.route('/api/health', methods=['GET'])
 def health():
-    from nlp_engine import OPENROUTER_API_KEY
+    # ?refresh=1 re-validates the OpenRouter key (free call, no credits used)
+    if request.args.get('refresh') == '1' or nlp_engine.AI_STATUS['state'] == 'unknown':
+        nlp_engine.check_ai_key()
+    ai = nlp_engine.AI_STATUS
     return jsonify({'status': 'ok', 'service': 'CivicAI Backend (SQLite)',
-                    'schemes': len(load_schemes()), 'ai_configured': bool(OPENROUTER_API_KEY)})
+                    'schemes': len(load_schemes()),
+                    'ai_configured': bool(nlp_engine.OPENROUTER_API_KEY),
+                    'ai_status': ai['state'], 'ai_detail': ai['detail'],
+                    'ai_model': nlp_engine.OPENROUTER_MODEL if ai['state'] == 'ok' else None})
 
 # ── Saved Schemes ─────────────────────────────────────────────────────────────
 @app.route('/api/saved-schemes', methods=['GET'])
@@ -1120,7 +1179,7 @@ def _send_daily_notifications():
     except Exception as e:
         print(f"[Scheduler error] {e}")
 
-if _scheduler_available:
+if _scheduler_available and os.environ.get('CIVICAI_DISABLE_SCHEDULER') != '1':
     _scheduler = BackgroundScheduler()
     _scheduler.add_job(_send_daily_notifications, 'cron', hour=8, minute=0)
     _scheduler.start()
@@ -1128,4 +1187,6 @@ if _scheduler_available:
     _send_daily_notifications()
 
 if __name__ == '__main__':
+    _ai = nlp_engine.check_ai_key()
+    print(f"[AI] OpenRouter status: {_ai['state']}" + (f" - {_ai['detail']}" if _ai['detail'] else ''))
     app.run(host='127.0.0.1', port=5000, debug=False, use_reloader=False, threaded=True)
