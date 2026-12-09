@@ -20,6 +20,7 @@ _TMP = tempfile.mkdtemp(prefix='civicai-test-')
 os.environ['CIVICAI_DATA_DIR'] = _TMP
 os.environ['CIVICAI_DISABLE_SCHEDULER'] = '1'
 os.environ['OPENROUTER_API_KEY'] = ''          # offline: keyword answers + data fallbacks
+os.environ['GEMINI_API_KEY'] = ''
 os.environ['ADMIN_USERNAME'] = 'admin'
 os.environ['ADMIN_PASSWORD'] = 'test-admin-pw'
 os.environ['DEMO_SHOW_OTP'] = 'true'

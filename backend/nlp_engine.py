@@ -11,9 +11,27 @@ import time
 import requests
 
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
-OPENROUTER_MODEL   = os.environ.get("OPENROUTER_MODEL", "google/gemini-2.0-flash-001")
+OPENROUTER_MODEL   = os.environ.get("OPENROUTER_MODEL", "google/gemini-3.8-flash")
+# Backups used automatically if the main model is retired / unavailable on OpenRouter
+FALLBACK_MODELS    = [m.strip() for m in os.environ.get(
+    "OPENROUTER_FALLBACK_MODELS",
+    "google/gemini-3.5-flash,google/gemini-3.5-flash-lite,openrouter/auto").split(",") if m.strip()]
+OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+ACTIVE_MODEL       = OPENROUTER_MODEL      # the model actually in use
 OPENROUTER_URL     = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
+
+# ── Google Gemini (AI Studio key) — preferred when GEMINI_API_KEY is set ──────
+# Uses Gemini's OpenAI-compatible endpoint, so the same request code works.
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+AI_PROVIDER    = "gemini" if GEMINI_API_KEY else "openrouter"
+if AI_PROVIDER == "gemini":
+    OPENROUTER_API_KEY = GEMINI_API_KEY
+    OPENROUTER_URL     = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    OPENROUTER_KEY_URL = "https://generativelanguage.googleapis.com/v1beta/openai/models"
+    OPENROUTER_MODEL   = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    FALLBACK_MODELS    = ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"]
+    ACTIVE_MODEL       = OPENROUTER_MODEL
 
 # Live AI status shown in the UI ("AI online" vs "offline mode").
 # state: not_configured | unknown | ok | invalid_key | no_credits | error
@@ -27,8 +45,32 @@ def _set_ai_status(state: str, detail: str = '') -> None:
     AI_STATUS['checked_at'] = time.strftime('%Y-%m-%dT%H:%M:%S')
 
 
+def _candidate_models() -> list:
+    return list(dict.fromkeys([OPENROUTER_MODEL, *FALLBACK_MODELS]))
+
+
+def _resolve_model() -> None:
+    """Pick the first configured model OpenRouter still serves (free GET /models)."""
+    global ACTIVE_MODEL
+    if AI_PROVIDER == "gemini":
+        return            # retired Gemini models are skipped automatically on 404
+    try:
+        r = requests.get(OPENROUTER_MODELS_URL, timeout=10)
+        if r.status_code != 200:
+            return
+        available = {m.get('id') for m in r.json().get('data', [])}
+    except (requests.RequestException, ValueError):
+        return
+    for model in _candidate_models():
+        if model in available or model == 'openrouter/auto':
+            if model != ACTIVE_MODEL:
+                print(f"[AI] Model '{ACTIVE_MODEL}' is not available - using '{model}' instead")
+            ACTIVE_MODEL = model
+            return
+
+
 def check_ai_key() -> dict:
-    """Validate the OpenRouter key without spending credits (GET /key)."""
+    """Validate the OpenRouter key without spending credits (GET /key) and pick a live model."""
     if not OPENROUTER_API_KEY:
         _set_ai_status('not_configured', 'OPENROUTER_API_KEY is not set in backend/.env')
         return dict(AI_STATUS)
@@ -36,6 +78,7 @@ def check_ai_key() -> dict:
         r = requests.get(OPENROUTER_KEY_URL, timeout=10,
                          headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"})
         if r.status_code == 200:
+            _resolve_model()
             _set_ai_status('ok')
         elif r.status_code in (401, 403):
             _set_ai_status('invalid_key', 'The OpenRouter key was rejected (expired or revoked)')
@@ -946,8 +989,14 @@ def _is_doc_question(message: str) -> bool:
 # ══════════════════════════════════════════════════════════════════════════════
 # OpenRouter API call
 # ══════════════════════════════════════════════════════════════════════════════
+def _post_openrouter(model: str, messages: list, headers: dict) -> requests.Response:
+    payload = {"model": model, "messages": messages, "max_tokens": 600, "temperature": 0.3}
+    return requests.post(OPENROUTER_URL, headers=headers, json=payload, timeout=15)
+
+
 def _call_openrouter(messages: list) -> str:
-    """Call OpenRouter API with retry on rate limits."""
+    """Call OpenRouter: retries rate limits/timeouts, switches model if one is retired."""
+    global ACTIVE_MODEL
     if not OPENROUTER_API_KEY:
         raise Exception("NO_API_KEY: set OPENROUTER_API_KEY in backend/.env")
     headers = {
@@ -956,42 +1005,58 @@ def _call_openrouter(messages: list) -> str:
         "HTTP-Referer": "https://civicai.app",
         "X-Title": "CivicAI",
     }
-    payload = {
-        "model": OPENROUTER_MODEL,
-        "messages": messages,
-        "max_tokens": 500,
-        "temperature": 0.3,
-    }
+    models = [ACTIVE_MODEL] + [m for m in _candidate_models() if m != ACTIVE_MODEL]
+    model_idx, timeouts = 0, 0
 
-    for attempt in range(3):
+    for _attempt in range(len(models) + 2):
+        model = models[model_idx]
         try:
-            resp = requests.post(OPENROUTER_URL, headers=headers, json=payload, timeout=20)
-            if resp.status_code == 200:
-                _set_ai_status('ok')
-                return resp.json()["choices"][0]["message"]["content"].strip()
-            elif resp.status_code in (401, 403):
-                _set_ai_status('invalid_key', 'The OpenRouter key was rejected (expired or revoked)')
-                raise Exception(f"API error {resp.status_code}")
-            elif resp.status_code == 429:
-                print(f"[OpenRouter] Rate limited, retrying in 2s... (attempt {attempt+1})")
-                time.sleep(2)
-                continue
-            elif resp.status_code == 402:
-                print("[OpenRouter] Insufficient credits.")
-                _set_ai_status('no_credits', 'The OpenRouter account has no credits left')
-                raise Exception("QUOTA_EXCEEDED")
-            else:
-                print(f"[OpenRouter] Error {resp.status_code}: {resp.text[:200]}")
-                raise Exception(f"API error {resp.status_code}")
+            resp = _post_openrouter(model, messages, headers)
         except requests.Timeout:
-            print(f"[OpenRouter] Timeout attempt {attempt+1}/2")
-            if attempt < 1:
+            timeouts += 1
+            print(f"[AI] Timeout ({model})")
+            if model_idx + 1 < len(models) and timeouts < 3:
+                model_idx += 1          # slow / overloaded → try the next model
                 continue
-            _set_ai_status('error', 'OpenRouter timed out')
+            _set_ai_status('error', 'The AI service timed out')
             raise Exception("TIMEOUT")
         except requests.RequestException as e:
             _set_ai_status('error', f'Could not reach OpenRouter: {type(e).__name__}')
             raise Exception(f"NETWORK_ERROR: {type(e).__name__}")
+
+        if resp.status_code == 200:
+            try:
+                text = (resp.json()["choices"][0]["message"]["content"] or "").strip()
+            except (ValueError, KeyError, IndexError, TypeError):
+                text = ""
+            if not text:
+                raise Exception("EMPTY_RESPONSE")
+            if model != ACTIVE_MODEL:
+                print(f"[AI] Switched to model '{model}'")
+                ACTIVE_MODEL = model
+            _set_ai_status('ok')
+            return text
+        if resp.status_code in (401, 403):
+            _set_ai_status('invalid_key', 'The OpenRouter key was rejected (expired or revoked)')
+            raise Exception(f"API error {resp.status_code}")
+        if resp.status_code == 402:
+            print("[OpenRouter] Insufficient credits.")
+            _set_ai_status('no_credits', 'The OpenRouter account has no credits left')
+            raise Exception("QUOTA_EXCEEDED")
+        if resp.status_code == 429:
+            print(f"[AI] Rate limited ({model})")
+            if model_idx + 1 < len(models):
+                model_idx += 1
+            else:
+                time.sleep(2)
+            continue
+        # 404 = model retired, 400 = model id rejected, 5xx = overloaded → try the next model
+        print(f"[AI] Error {resp.status_code} ({model}): {resp.text[:160]}")
+        if (resp.status_code in (400, 404) or resp.status_code >= 500) and model_idx + 1 < len(models):
+            model_idx += 1
+            continue
+        _set_ai_status('error', f'OpenRouter returned HTTP {resp.status_code} for model {model}')
+        raise Exception(f"API error {resp.status_code}")
 
     raise Exception("All retries exhausted")
 
@@ -1034,6 +1099,15 @@ def _is_english_text(text: str) -> bool:
     return not re.search(r'[ऀ-ॿఀ-౿ಀ-೿]', text)
 
 
+_PERSONAL_RE = re.compile(
+    r"\b(i am|i'm|im|my|me|mine|for me|should i|can i|am i|which is best|best for)\b|\d", re.I)
+
+
+def _is_personal_question(message: str) -> bool:
+    """True for questions about the user's own situation (needs reasoning, not a canned list)."""
+    return len(message.split()) >= 6 and bool(_PERSONAL_RE.search(message))
+
+
 def _fallback_response(message: str, lang: str) -> str:
     return FALLBACK.get(lang, FALLBACK['en'])
 
@@ -1057,8 +1131,13 @@ def get_response_with_docs(message: str, lang: str = 'en',
     # ── 2. Instant keyword match ───────────────────────────────────────────────
     # Canned answers are mostly English. For Telugu/Kannada/Hindi users, ask the
     # model (so the reply is in their language) and keep the canned answer as fallback.
+    # Personal questions ("I am 20, OBC, income 2 lakh - which is best for me?")
+    # also go to the model, which sees the user's profile and documents.
     kw = _keyword_match(message, safe_lang)
-    if kw and (safe_lang == 'en' or not _is_english_text(kw) or not OPENROUTER_API_KEY):
+    ai_usable = bool(OPENROUTER_API_KEY) and AI_STATUS['state'] not in ('invalid_key', 'no_credits')
+    if kw and (not ai_usable or
+               (safe_lang == 'en' and not _is_personal_question(message)) or
+               (safe_lang != 'en' and not _is_english_text(kw))):
         return kw
 
     # ── 3. API call (OpenRouter) ───────────────────────────────────────────────

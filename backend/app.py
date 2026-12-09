@@ -949,14 +949,14 @@ def get_scheme_details(scheme_name):
 @app.route('/api/health', methods=['GET'])
 def health():
     # ?refresh=1 re-validates the OpenRouter key (free call, no credits used)
-    if request.args.get('refresh') == '1' or nlp_engine.AI_STATUS['state'] == 'unknown':
+    if request.args.get('refresh') == '1' or nlp_engine.AI_STATUS['state'] in ('unknown', 'error'):
         nlp_engine.check_ai_key()
     ai = nlp_engine.AI_STATUS
     return jsonify({'status': 'ok', 'service': 'CivicAI Backend (SQLite)',
                     'schemes': len(load_schemes()),
                     'ai_configured': bool(nlp_engine.OPENROUTER_API_KEY),
                     'ai_status': ai['state'], 'ai_detail': ai['detail'],
-                    'ai_model': nlp_engine.OPENROUTER_MODEL if ai['state'] == 'ok' else None})
+                    'ai_model': nlp_engine.ACTIVE_MODEL if ai['state'] == 'ok' else None})
 
 # ── Saved Schemes ─────────────────────────────────────────────────────────────
 @app.route('/api/saved-schemes', methods=['GET'])
@@ -1188,5 +1188,5 @@ if _scheduler_available and os.environ.get('CIVICAI_DISABLE_SCHEDULER') != '1':
 
 if __name__ == '__main__':
     _ai = nlp_engine.check_ai_key()
-    print(f"[AI] OpenRouter status: {_ai['state']}" + (f" - {_ai['detail']}" if _ai['detail'] else ''))
+    print(f"[AI] {nlp_engine.AI_PROVIDER} status: {_ai['state']}" + (f" - {_ai['detail']}" if _ai['detail'] else ''))
     app.run(host='127.0.0.1', port=5000, debug=False, use_reloader=False, threaded=True)
